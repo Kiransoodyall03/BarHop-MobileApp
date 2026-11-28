@@ -1,3 +1,4 @@
+/* eslint-disable max-len, valid-jsdoc, require-jsdoc -- ported from BarHop-MobileApp/cloud-functions, which documents with plain comments */
 // ─────────────────────────────────────────────────────────────────────────────
 // publishVenuePopularity — anonymous, banded "what's busy tonight" scores for
 // the swipe deck's Popularity factor and "Popular tonight" chip.
@@ -62,13 +63,13 @@
 // run. About $4/month at 50k users (reads scale with new swipes, not users).
 // ─────────────────────────────────────────────────────────────────────────────
 
-const { onSchedule } = require('firebase-functions/v2/scheduler');
-const { defineInt } = require('firebase-functions/params');
-const { logger } = require('firebase-functions/v2');
-const admin = require('firebase-admin');
-const crypto = require('crypto');
+const {onSchedule} = require("firebase-functions/v2/scheduler");
+const {defineInt} = require("firebase-functions/params");
+const {logger} = require("firebase-functions/v2");
+const admin = require("firebase-admin");
+const crypto = require("crypto");
 
-const MIN_DISTINCT_SWIPERS = defineInt('POPULARITY_MIN_DISTINCT_SWIPERS', { default: 5 });
+const MIN_DISTINCT_SWIPERS = defineInt("POPULARITY_MIN_DISTINCT_SWIPERS", {default: 5});
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -89,70 +90,70 @@ const MIN_SWIPERS_FLOOR = 3;
 // Headroom under Firestore's 1 MiB document limit.
 const MAX_SHARD_BYTES = 900_000;
 const MAX_VENUES_PER_UID_NIGHT = 50;
-const STUB_ID_PREFIX = 'stub:';
+const STUB_ID_PREFIX = "stub:";
 
 exports.publishVenuePopularity = onSchedule(
-  {
-    schedule: 'every 20 minutes',
-    timeZone: 'Africa/Johannesburg',
-    timeoutSeconds: TIMEOUT_SECONDS,
-    memory: '512MiB',
-    // A failed run leaves its cursors where they were; the next run (20 min
-    // later) re-reads the same window, and the per-night dedupe makes that
-    // idempotent. Retrying sooner buys nothing.
-    retryCount: 0,
-  },
-  async () => {
-    const db = admin.firestore();
-    const runStartedAt = Date.now();
-    const metaRef = db.collection('popularityState').doc('meta');
+    {
+      schedule: "every 20 minutes",
+      timeZone: "Africa/Johannesburg",
+      timeoutSeconds: TIMEOUT_SECONDS,
+      memory: "512MiB",
+      // A failed run leaves its cursors where they were; the next run (20 min
+      // later) re-reads the same window, and the per-night dedupe makes that
+      // idempotent. Retrying sooner buys nothing.
+      retryCount: 0,
+    },
+    async () => {
+      const db = admin.firestore();
+      const runStartedAt = Date.now();
+      const metaRef = db.collection("popularityState").doc("meta");
 
-    const meta = await acquireLease(db, metaRef, runStartedAt);
-    if (!meta) return;
+      const meta = await acquireLease(db, metaRef, runStartedAt);
+      if (!meta) return;
 
-    try {
-      const minSwipers = clampMinSwipers(MIN_DISTINCT_SWIPERS.value());
-      const fallback = runStartedAt - FIRST_RUN_LOOKBACK_MS;
-      const cursors = {
-        swipedAt: toMs(meta.cursors?.swipedAt) ?? fallback,
-        updatedAt: toMs(meta.cursors?.updatedAt) ?? fallback,
-        itinerary: toMs(meta.cursors?.itinerary) ?? fallback,
-      };
+      try {
+        const minSwipers = clampMinSwipers(MIN_DISTINCT_SWIPERS.value());
+        const fallback = runStartedAt - FIRST_RUN_LOOKBACK_MS;
+        const cursors = {
+          swipedAt: toMs(meta.cursors?.swipedAt) ?? fallback,
+          updatedAt: toMs(meta.cursors?.updatedAt) ?? fallback,
+          itinerary: toMs(meta.cursors?.itinerary) ?? fallback,
+        };
 
-      const events = [
-        ...(await readSwipeEvents(db, 'swipedAt', cursors.swipedAt, runStartedAt)),
-        ...(await readSwipeEvents(db, 'updatedAt', cursors.updatedAt, runStartedAt)),
-        ...(await readItineraryEvents(db, cursors.itinerary, runStartedAt)),
-      ];
+        const events = [
+          ...(await readSwipeEvents(db, "swipedAt", cursors.swipedAt, runStartedAt)),
+          ...(await readSwipeEvents(db, "updatedAt", cursors.updatedAt, runStartedAt)),
+          ...(await readItineraryEvents(db, cursors.itinerary, runStartedAt)),
+        ];
 
-      const counted = await countEvents(db, events, runStartedAt);
-      const published = await publish(db, runStartedAt, minSwipers);
+        const counted = await countEvents(db, events, runStartedAt);
+        const published = await publish(db, runStartedAt, minSwipers);
 
-      await metaRef.set(
-        {
-          cursors: {
-            swipedAt: admin.firestore.Timestamp.fromMillis(runStartedAt),
-            updatedAt: admin.firestore.Timestamp.fromMillis(runStartedAt),
-            itinerary: admin.firestore.Timestamp.fromMillis(runStartedAt),
-          },
-          lastRunAt: admin.firestore.Timestamp.fromMillis(runStartedAt),
-          leaseUntil: admin.firestore.FieldValue.delete(),
-        },
-        { merge: true }
-      );
+        await metaRef.set(
+            {
+              cursors: {
+                swipedAt: admin.firestore.Timestamp.fromMillis(runStartedAt),
+                updatedAt: admin.firestore.Timestamp.fromMillis(runStartedAt),
+                itinerary: admin.firestore.Timestamp.fromMillis(runStartedAt),
+              },
+              lastRunAt: admin.firestore.Timestamp.fromMillis(runStartedAt),
+              leaseUntil: admin.firestore.FieldValue.delete(),
+            },
+            {merge: true},
+        );
 
-      logger.info(
-        `publishVenuePopularity: ${events.length} events read, ${counted} counted, ` +
-          `${published.scored} venues scored, ${published.trending} trending`
-      );
-    } catch (error) {
+        logger.info(
+            `publishVenuePopularity: ${events.length} events read, ${counted} counted, ` +
+          `${published.scored} venues scored, ${published.trending} trending`,
+        );
+      } catch (error) {
       // Release the lease but keep the cursors, so the next run retries this window.
-      await metaRef
-        .set({ leaseUntil: admin.firestore.FieldValue.delete() }, { merge: true })
-        .catch(() => {});
-      throw error;
-    }
-  }
+        await metaRef
+            .set({leaseUntil: admin.firestore.FieldValue.delete()}, {merge: true})
+            .catch(() => {});
+        throw error;
+      }
+    },
 );
 
 /**
@@ -168,13 +169,13 @@ async function acquireLease(db, metaRef, now) {
       return null;
     }
     if ((toMs(meta.leaseUntil) ?? 0) > now) {
-      logger.warn('publishVenuePopularity: previous run still holds the lease; skipping');
+      logger.warn("publishVenuePopularity: previous run still holds the lease; skipping");
       return null;
     }
     tx.set(
-      metaRef,
-      { leaseUntil: admin.firestore.Timestamp.fromMillis(now + LEASE_MS) },
-      { merge: true }
+        metaRef,
+        {leaseUntil: admin.firestore.Timestamp.fromMillis(now + LEASE_MS)},
+        {merge: true},
     );
     return meta;
   });
@@ -183,19 +184,19 @@ async function acquireLease(db, metaRef, now) {
 /** Right swipes whose `field` lies in (from, to]. */
 async function readSwipeEvents(db, field, from, to) {
   const events = [];
-  await scanWindow(db.collectionGroup('swipedVenues'), field, from, to, (doc) => {
+  await scanWindow(db.collectionGroup("swipedVenues"), field, from, to, (doc) => {
     const data = doc.data();
-    if (data.direction !== 'right') return;
+    if (data.direction !== "right") return;
     // v2 records carry updatedAt (the latest verdict, >= swipedAt): the
     // updatedAt scan dates them, so a pass that later became a like is not
     // counted on the night of the first swipe.
-    if (field === 'swipedAt' && data.updatedAt != null) return;
+    if (field === "swipedAt" && data.updatedAt != null) return;
     const uid = doc.ref.parent.parent?.id;
     if (!uid) return;
     events.push({
       uid,
       venueId: doc.id,
-      placeId: typeof data.placeId === 'string' && data.placeId ? data.placeId : null,
+      placeId: typeof data.placeId === "string" && data.placeId ? data.placeId : null,
       ms: toMs(data[field]),
     });
   });
@@ -206,7 +207,7 @@ async function readSwipeEvents(db, field, from, to) {
 async function readItineraryEvents(db, from, to) {
   const events = [];
   const docs = [];
-  await scanWindow(db.collection('itineraries'), 'updatedAt', from, to, (doc) => {
+  await scanWindow(db.collection("itineraries"), "updatedAt", from, to, (doc) => {
     docs.push(doc);
   });
 
@@ -214,22 +215,22 @@ async function readItineraryEvents(db, from, to) {
   for (const doc of docs) {
     const data = doc.data();
     let owner = doc.id;
-    if (data.type === 'squad') {
+    if (data.type === "squad") {
       if (!hostBySquad.has(doc.id)) {
-        const squad = await db.collection('squads').doc(doc.id).get();
+        const squad = await db.collection("squads").doc(doc.id).get();
         hostBySquad.set(doc.id, squad.exists ? squad.data().hostId ?? null : null);
       }
       owner = hostBySquad.get(doc.id);
     }
-    if (typeof owner !== 'string' || !owner) continue;
+    if (typeof owner !== "string" || !owner) continue;
 
     const ms = toMs(data.updatedAt);
     // shortcut: every stop in an updated doc counts (addedAt is untrusted), so a
     // stop kept from an earlier night counts again tonight; fine while
     // itineraries are one short plan per night, revisit if they become long-lived.
     for (const stop of Array.isArray(data.stops) ? data.stops : []) {
-      if (typeof stop?.venueId === 'string' && stop.venueId) {
-        events.push({ uid: owner, venueId: stop.venueId, placeId: null, ms });
+      if (typeof stop?.venueId === "string" && stop.venueId) {
+        events.push({uid: owner, venueId: stop.venueId, placeId: null, ms});
       }
     }
   }
@@ -241,10 +242,10 @@ async function scanWindow(query, field, from, to, onDoc) {
   let last = null;
   for (;;) {
     let page = query
-      .where(field, '>', admin.firestore.Timestamp.fromMillis(from))
-      .where(field, '<=', admin.firestore.Timestamp.fromMillis(to))
-      .orderBy(field)
-      .limit(PAGE_SIZE);
+        .where(field, ">", admin.firestore.Timestamp.fromMillis(from))
+        .where(field, "<=", admin.firestore.Timestamp.fromMillis(to))
+        .orderBy(field)
+        .limit(PAGE_SIZE);
     if (last) page = page.startAfter(last);
     const snap = await page.get();
     snap.docs.forEach(onDoc);
@@ -266,26 +267,26 @@ async function countEvents(db, events, runStartedAt) {
   if (!inWindow.length) return 0;
 
   const oldEnough = await accountsOlderThan(
-    [...new Set(inWindow.map((e) => e.uid))],
-    runStartedAt - MIN_ACCOUNT_AGE_MS
+      [...new Set(inWindow.map((e) => e.uid))],
+      runStartedAt - MIN_ACCOUNT_AGE_MS,
   );
   const keyOf = await venueKeyResolver(db, inWindow);
 
   let added = 0;
   for (const nightKey of nights) {
     const nightEvents = inWindow.filter(
-      (e) => oldEnough.has(e.uid) && nightKeyOf(e.ms) === nightKey
+        (e) => oldEnough.has(e.uid) && nightKeyOf(e.ms) === nightKey,
     );
     if (!nightEvents.length) continue;
 
-    const state = db.collection('popularityState');
+    const state = db.collection("popularityState");
     const expiresAt = admin.firestore.Timestamp.fromMillis(nightStartMs(nightKey) + STATE_TTL_MS);
     const headerRef = state.doc(nightKey);
     const header = await headerRef.get();
     let secret = header.exists ? header.data().secret : null;
-    if (typeof secret !== 'string' || !secret) {
-      secret = crypto.randomBytes(32).toString('base64');
-      await headerRef.set({ nightKey, secret, expiresAt });
+    if (typeof secret !== "string" || !secret) {
+      secret = crypto.randomBytes(32).toString("base64");
+      await headerRef.set({nightKey, secret, expiresAt});
     }
 
     const shards = new Map();
@@ -301,7 +302,7 @@ async function countEvents(db, events, runStartedAt) {
       if (!shards.has(index)) {
         const snap = await state.doc(`${nightKey}_${index}`).get();
         const venues = snap.exists ? snap.data().venues ?? {} : {};
-        shards.set(index, { venues, bytes: JSON.stringify(venues).length, dirty: false });
+        shards.set(index, {venues, bytes: JSON.stringify(venues).length, dirty: false});
       }
       const shard = shards.get(index);
       const swiper = swiperOf(secret, event.uid);
@@ -322,7 +323,7 @@ async function countEvents(db, events, runStartedAt) {
 
     for (const [index, shard] of shards) {
       if (!shard.dirty) continue;
-      await state.doc(`${nightKey}_${index}`).set({ nightKey, venues: shard.venues, expiresAt });
+      await state.doc(`${nightKey}_${index}`).set({nightKey, venues: shard.venues, expiresAt});
     }
   }
   return added;
@@ -332,21 +333,21 @@ async function countEvents(db, events, runStartedAt) {
 async function publish(db, runStartedAt, minSwipers) {
   const tonight = await nightCounts(db, nightKeyOf(runStartedAt));
   const lastNight = await nightCounts(db, nightKeyOf(runStartedAt - DAY_MS));
-  const { scores, trending } = bandScores(tonight, lastNight, minSwipers);
+  const {scores, trending} = bandScores(tonight, lastNight, minSwipers);
 
-  await db.collection('venuePopularity').doc('current').set({
+  await db.collection("venuePopularity").doc("current").set({
     scores,
     trending,
     publishedAt: admin.firestore.Timestamp.fromMillis(runStartedAt),
   });
-  return { scored: Object.keys(scores).length, trending: trending.length };
+  return {scored: Object.keys(scores).length, trending: trending.length};
 }
 
 /** venueKey → distinct swipers for one night. */
 async function nightCounts(db, nightKey) {
   const refs = [];
   for (let i = 0; i < SHARDS; i += 1) {
-    refs.push(db.collection('popularityState').doc(`${nightKey}_${i}`));
+    refs.push(db.collection("popularityState").doc(`${nightKey}_${i}`));
   }
   const counts = {};
   for (const snap of await db.getAll(...refs)) {
@@ -369,7 +370,7 @@ async function nightCounts(db, nightKey) {
 function bandScores(tonight, lastNight, minSwipers) {
   const keys = new Set([...Object.keys(tonight), ...Object.keys(lastNight)]);
   const qualifying = [...keys].filter(
-    (k) => (tonight[k] ?? 0) >= minSwipers || (lastNight[k] ?? 0) >= minSwipers
+      (k) => (tonight[k] ?? 0) >= minSwipers || (lastNight[k] ?? 0) >= minSwipers,
   );
   const total = (k) => (tonight[k] ?? 0) + (lastNight[k] ?? 0);
   const totals = qualifying.map(total).sort((a, b) => a - b);
@@ -381,11 +382,11 @@ function bandScores(tonight, lastNight, minSwipers) {
   }
 
   const trending = qualifying
-    .filter((k) => (tonight[k] ?? 0) >= minSwipers)
-    .sort((a, b) => tonight[b] - tonight[a] || (a < b ? -1 : 1))
-    .slice(0, MAX_TRENDING);
+      .filter((k) => (tonight[k] ?? 0) >= minSwipers)
+      .sort((a, b) => tonight[b] - tonight[a] || (a < b ? -1 : 1))
+      .slice(0, MAX_TRENDING);
 
-  return { scores, trending };
+  return {scores, trending};
 }
 
 /** Number of entries in sorted `values` that are <= x. */
@@ -404,7 +405,7 @@ function upperBound(values, x) {
 async function accountsOlderThan(uids, createdBefore) {
   const old = new Set();
   for (let i = 0; i < uids.length; i += 100) {
-    const result = await admin.auth().getUsers(uids.slice(i, i + 100).map((uid) => ({ uid })));
+    const result = await admin.auth().getUsers(uids.slice(i, i + 100).map((uid) => ({uid})));
     for (const user of result.users) {
       const created = Date.parse(user.metadata.creationTime);
       if (Number.isFinite(created) && created <= createdBefore) old.add(user.uid);
@@ -421,17 +422,17 @@ async function accountsOlderThan(uids, createdBefore) {
 async function venueKeyResolver(db, events) {
   const unresolved = [
     ...new Set(
-      events
-        .filter((e) => !e.placeId && !e.venueId.startsWith(STUB_ID_PREFIX))
-        .map((e) => e.venueId)
+        events
+            .filter((e) => !e.placeId && !e.venueId.startsWith(STUB_ID_PREFIX))
+            .map((e) => e.venueId),
     ),
   ];
   const placeIdByVenue = new Map();
   for (let i = 0; i < unresolved.length; i += 100) {
-    const refs = unresolved.slice(i, i + 100).map((id) => db.collection('venues').doc(id));
+    const refs = unresolved.slice(i, i + 100).map((id) => db.collection("venues").doc(id));
     for (const snap of await db.getAll(...refs)) {
       const placeId = snap.exists ? snap.data().placeId : null;
-      if (typeof placeId === 'string' && placeId) placeIdByVenue.set(snap.id, placeId);
+      if (typeof placeId === "string" && placeId) placeIdByVenue.set(snap.id, placeId);
     }
   }
   return (event) => {
@@ -444,11 +445,11 @@ async function venueKeyResolver(db, events) {
 }
 
 function swiperOf(secret, uid) {
-  return crypto.createHmac('sha256', secret).update(uid).digest('base64url').slice(0, 16);
+  return crypto.createHmac("sha256", secret).update(uid).digest("base64url").slice(0, 16);
 }
 
 function shardOf(key) {
-  return crypto.createHash('sha1').update(key).digest().readUInt16BE(0) % SHARDS;
+  return crypto.createHash("sha1").update(key).digest().readUInt16BE(0) % SHARDS;
 }
 
 function clampMinSwipers(value) {
@@ -476,10 +477,10 @@ function isPeak(ms) {
 
 function toMs(value) {
   if (value === null || value === undefined) return null;
-  if (typeof value.toMillis === 'function') return value.toMillis();
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value.toMillis === "function") return value.toMillis();
+  if (typeof value === "number" && Number.isFinite(value)) return value;
   return null;
 }
 
 // Pure helpers, exported for the offline self-check scripts/admin/check-functions.js.
-exports._pure = { bandScores, nightKeyOf, nightStartMs, isPeak, clampMinSwipers, shardOf };
+exports._pure = {bandScores, nightKeyOf, nightStartMs, isPeak, clampMinSwipers, shardOf};

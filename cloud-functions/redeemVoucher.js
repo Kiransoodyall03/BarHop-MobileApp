@@ -30,34 +30,37 @@
 //   { proGrantExpiresAt, proGrantCode }        ← the grant the app reads
 // ─────────────────────────────────────────────────────────────────────────────
 
-const { onCall, HttpsError } = require('firebase-functions/v2/https');
-const { logger } = require('firebase-functions/v2');
-const admin = require('firebase-admin');
+const {onCall, HttpsError} = require("firebase-functions/v2/https");
+const {logger} = require("firebase-functions/v2");
+const admin = require("firebase-admin");
 
 const MAX_CODE_LENGTH = 32;
 
 exports.redeemVoucher = onCall(async (request) => {
   const uid = request.auth?.uid;
   if (!uid) {
-    // Anonymous callers can't be granted anything — there's no account to grant to.
-    throw new HttpsError('unauthenticated', 'Sign in to redeem a code.');
+    // Anonymous callers can't be granted anything — there's no account
+    // to grant to.
+    throw new HttpsError("unauthenticated", "Sign in to redeem a code.");
   }
 
   // Normalize identically to the client (voucherService.normalizeCode) so a
   // code typed with spaces, dashes or lowercase still matches the stored doc.
-  const code = String(request.data?.code ?? '')
-    .trim()
-    .toUpperCase()
-    .replace(/[\s-]+/g, '');
+  const code = String(request.data?.code ?? "")
+      .trim()
+      .toUpperCase()
+      .replace(/[\s-]+/g, "");
 
   if (!code || code.length > MAX_CODE_LENGTH) {
-    return { ok: false, reason: 'invalid', message: 'Invalid code.' };
+    return {ok: false, reason: "invalid", message: "Invalid code."};
   }
 
   const db = admin.firestore();
-  const codeRef = db.collection('voucherCodes').doc(code);
-  const redemptionRef = db.collection('voucherRedemptions').doc(`${code}_${uid}`);
-  const userRef = db.collection('users').doc(uid);
+  const codeRef = db.collection("voucherCodes").doc(code);
+  const redemptionRef = db
+      .collection("voucherRedemptions")
+      .doc(`${code}_${uid}`);
+  const userRef = db.collection("users").doc(uid);
 
   try {
     // One transaction covers validation, the one-time-use claim and the grant.
@@ -70,33 +73,47 @@ exports.redeemVoucher = onCall(async (request) => {
         tx.get(userRef),
       ]);
 
-      if (!codeSnap.exists) return { ok: false, reason: 'invalid', message: 'Invalid code.' };
+      if (!codeSnap.exists) {
+        return {ok: false, reason: "invalid", message: "Invalid code."};
+      }
       const voucher = codeSnap.data();
 
       if (voucher.active === false) {
-        return { ok: false, reason: 'invalid', message: 'Invalid code.' };
+        return {ok: false, reason: "invalid", message: "Invalid code."};
       }
 
       // Campaign window (optional) — distinct from the granted Pro period.
       if (voucher.expiresAt && voucher.expiresAt.toMillis() < Date.now()) {
-        return { ok: false, reason: 'expired', message: 'Code expired.' };
+        return {ok: false, reason: "expired", message: "Code expired."};
       }
 
       if (redemptionSnap.exists) {
-        return { ok: false, reason: 'already-redeemed', message: 'Already redeemed.' };
+        return {
+          ok: false,
+          reason: "already-redeemed",
+          message: "Already redeemed.",
+        };
       }
 
       const used = voucher.redemptionCount ?? 0;
       const max = voucher.maxRedemptions ?? 1;
       if (used >= max) {
-        return { ok: false, reason: 'exhausted', message: 'Code fully redeemed.' };
+        return {
+          ok: false,
+          reason: "exhausted",
+          message: "Code fully redeemed.",
+        };
       }
 
       // Don't let a voucher burn while the user is already paying — they'd get
       // nothing for it. (Chosen behaviour: reject rather than bank the time.)
       const user = userSnap.exists ? userSnap.data() : {};
-      if (user.consumerTier === 'pro' || user.consumerTier === 'elite') {
-        return { ok: false, reason: 'already-subscribed', message: 'Already subscribed.' };
+      if (user.consumerTier === "pro" || user.consumerTier === "elite") {
+        return {
+          ok: false,
+          reason: "already-subscribed",
+          message: "Already subscribed.",
+        };
       }
 
       const months = Number(voucher.months) > 0 ? Number(voucher.months) : 1;
@@ -109,12 +126,12 @@ exports.redeemVoucher = onCall(async (request) => {
       expiresAt.setMonth(expiresAt.getMonth() + months);
 
       tx.set(
-        userRef,
-        {
-          proGrantExpiresAt: admin.firestore.Timestamp.fromDate(expiresAt),
-          proGrantCode: code,
-        },
-        { merge: true }
+          userRef,
+          {
+            proGrantExpiresAt: admin.firestore.Timestamp.fromDate(expiresAt),
+            proGrantCode: code,
+          },
+          {merge: true},
       );
 
       tx.set(redemptionRef, {
@@ -128,15 +145,18 @@ exports.redeemVoucher = onCall(async (request) => {
         redemptionCount: admin.firestore.FieldValue.increment(1),
       });
 
-      return { ok: true, monthsGranted: months, expiresAt: expiresAt.toISOString() };
+      return {
+        ok: true,
+        monthsGranted: months,
+        expiresAt: expiresAt.toISOString(),
+      };
     });
 
-    logger.info(
-      `redeemVoucher: ${uid} / ${code} → ${result.ok ? 'granted' : result.reason}`
-    );
+    const outcome = result.ok ? "granted" : result.reason;
+    logger.info(`redeemVoucher: ${uid} / ${code} → ${outcome}`);
     return result;
   } catch (error) {
     logger.error(`redeemVoucher: ${uid} / ${code} failed`, error);
-    throw new HttpsError('internal', 'Could not redeem that code right now.');
+    throw new HttpsError("internal", "Could not redeem that code right now.");
   }
 });

@@ -9,8 +9,7 @@
 //    # terminal 1 (any folder; needs firebase-tools and Java):
 //    firebase emulators:start --only firestore,auth --project demo-barhop
 //    # terminal 2, from the mobile repo root:
-//    node scripts/admin/check-rules.js            # loads firestore.rules (deploy A)
-//    node scripts/admin/check-rules.js b          # loads firestore.rules.deploy-b
+//    node scripts/admin/check-rules.js            # loads firestore.rules (the one live ruleset)
 //
 // The script uploads the chosen rules file to the emulator itself, clears the
 // emulator's data, signs up three throwaway emulator users and runs the flows.
@@ -43,13 +42,7 @@ const {
 const PROJECT_ID = 'demo-barhop';
 const FIRESTORE = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
 const AUTH = process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099';
-const DEPLOY = (process.argv[2] || 'a').toLowerCase();
-const RULES_FILE = path.join(
-  __dirname,
-  '..',
-  '..',
-  DEPLOY === 'b' ? 'firestore.rules.deploy-b' : 'firestore.rules'
-);
+const RULES_FILE = path.join(__dirname, '..', '..', 'firestore.rules');
 
 let failures = 0;
 
@@ -106,7 +99,7 @@ const squadDoc = (uid, pin) => ({
 });
 
 async function main() {
-  console.log(`Rules: ${path.basename(RULES_FILE)} (deploy ${DEPLOY.toUpperCase()})\n`);
+  console.log(`Rules: ${path.basename(RULES_FILE)}\n`);
   await emulatorRequest('PUT', `/emulator/v1/projects/${PROJECT_ID}:securityRules`, {
     rules: { files: [{ name: 'firestore.rules', content: fs.readFileSync(RULES_FILE, 'utf8') }] },
   });
@@ -115,7 +108,6 @@ async function main() {
   const host = await signedInClient('host');
   const joiner = await signedInClient('joiner');
   const stranger = await signedInClient('stranger');
-  const B = DEPLOY === 'b';
 
   // ── New-build create: squad + PIN doc in one batch (getAfter) ─────────────
   const squadRef = doc(collection(host.db, 'squads'));
@@ -171,18 +163,16 @@ async function main() {
   await expect('member runs activeSquadsQuery (array-contains + isActive)', true, () =>
     getDocs(query(collection(joiner.db, 'squads'), where('members', 'array-contains', joiner.uid), where('isActive', '==', true)))
   );
-  await expect('non-member reads the squad doc', !B, () => getDoc(doc(stranger.db, 'squads', squadRef.id)));
-  await expect('legacy PIN query (pin == / isActive ==)', !B, () =>
+  await expect('non-member reads the squad doc', false, () => getDoc(doc(stranger.db, 'squads', squadRef.id)));
+  await expect('legacy PIN query (pin == / isActive ==)', false, () =>
     getDocs(query(collection(stranger.db, 'squads'), where('pin', '==', pin), where('isActive', '==', true)))
   );
-  await expect('non-member writes likes (not a join)', !B, () =>
+  await expect('non-member writes likes (not a join)', false, () =>
     updateDoc(doc(stranger.db, 'squads', squadRef.id), { 'likes.v2': arrayUnion(stranger.uid) })
   );
-  if (B) {
-    await expect('non-member joins and also edits filters', false, () =>
-      updateDoc(doc(stranger.db, 'squads', squadRef.id), { members: arrayUnion(stranger.uid), filters: {} })
-    );
-  }
+  await expect('non-member joins and also edits filters', false, () =>
+    updateDoc(doc(stranger.db, 'squads', squadRef.id), { members: arrayUnion(stranger.uid), filters: {} })
+  );
 
   // ── Squad chat ────────────────────────────────────────────────────────────
   // Host is made Pro through the owner REST path (consumerTier is server-written only).
@@ -214,7 +204,7 @@ async function main() {
   await expect('venueName over 120 chars', false, () =>
     addDoc(msgs(joiner.db), msg(joiner.uid, { venueId: 'v1', venueName: 'x'.repeat(121) }))
   );
-  await expect('member writes own memberPushTokens key', B, () =>
+  await expect('member writes own memberPushTokens key', true, () =>
     updateDoc(doc(joiner.db, 'squads', squadRef.id), { [`memberPushTokens.${joiner.uid}`]: 'ExponentPushToken[t]' })
   );
   await expect("member writes another member's memberPushTokens key", false, () =>

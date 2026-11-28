@@ -22,22 +22,19 @@
 //     record and the venue never returned to the deck.
 //   • Border Studio art (this one degraded safely to built-in borders).
 //
-// ── RULES DEPLOY A (Night Engine, additive; safe for the live 1.2.0 build) ───
-// Every client path in 1.2.0 still passes. What this deploy adds:
-//   • squads create: members == [uid] and isActive == true (old builds already
-//     write exactly this). squads update: hostId fixed, pin host-only,
-//     memberPhotos/memberLocations/memberNames own-key only, joining needs an
-//     active squad, and the host may end a squad (dropping memberLocations
-//     whole) or remove one member with that member's keys.
-//   • squadPins/{pin}: PIN → squad lookup; get only, never list.
-//   • users/{uid}/tasteProfile and users/{uid}/squadSeen: owner only.
-//   • deckConfig (admin write), venuePopularity (server write),
-//     popularityState (server only, admin read).
-//   • venues.publishedAt: set once to request.time at first publish, then locked.
-// Squad READS stay open to any signed-in user here, because 1.2.0 joins by a
-// PIN query. firestore.rules.deploy-b makes them members-only; deploy it only
-// after the PIN back-fill reruns and old builds are near 0% (see
-// DEPLOYMENT-READINESS.md, "Night Engine deploy order").
+// ── LIVE RULESET (deployed 2026-11-28) ──────────────────────────────────────
+// ONE ruleset for the whole project: the Creator webapp and the mobile app
+// share it. This file is the source of truth; deploy it by copying it to the
+// webapp repo's firestore.rules and running
+// `firebase deploy --only firestore:rules` there. Test first:
+// `node scripts/admin/check-rules.js` against the emulator.
+//   • squad READS are members-only (get and list); joining goes through
+//     squadPins. A NON-member may only add THEMSELVES to an ACTIVE squad,
+//     touching members, their own memberNames/memberPhotos keys and
+//     deckDistrictIds (add-only), within the member cap.
+//   • squad chat: squads/{id}/messages, members only, append-only; Pro extras
+//     (GIFs, bubbles, non-starter stickers) need a Pro sender. Members may
+//     write their own memberPushTokens key for chat push.
 // ─────────────────────────────────────────────────────────────────────────────
 
 rules_version = '2';
@@ -102,18 +99,11 @@ service cloud.firestore {
     }
 
     // The three per-member maps, each touched only at the caller's own key.
-    // Deploy A keeps squad reads open, so push tokens must not be stored on the
-    // squad doc yet (anyone signed in could read them). Deploy B allows own-key.
-    function pushTokensUnchanged() {
-      return request.resource.data.get('memberPushTokens', {})
-        == resource.data.get('memberPushTokens', {});
-    }
-
     function squadMapsOwnKeyOnly() {
       return onlyTouchesOwnKey('memberPhotos')
         && onlyTouchesOwnKey('memberLocations')
         && onlyTouchesOwnKey('memberNames')
-        && pushTokensUnchanged();
+        && onlyTouchesOwnKey('memberPushTokens');
     }
 
     // Host ending the squad: isActive false and every live location gone at
@@ -124,7 +114,7 @@ service cloud.firestore {
         && !('memberLocations' in request.resource.data)
         && onlyTouchesOwnKey('memberPhotos')
         && onlyTouchesOwnKey('memberNames')
-        && pushTokensUnchanged();
+        && onlyTouchesOwnKey('memberPushTokens');
     }
 
     // True when `mapField` only LOSES keys, all of them in `keys` (a set).
@@ -133,6 +123,22 @@ service cloud.firestore {
       return d.addedKeys().size() == 0
         && d.changedKeys().size() == 0
         && d.removedKeys().difference(keys).size() == 0;
+    }
+
+    // Deploy B: a non-member adding only themselves to an active squad.
+    function nonMemberSelfJoin() {
+      let before = resource.data.members.toSet();
+      let after = request.resource.data.members.toSet();
+      return !(request.auth.uid in resource.data.members)
+        && resource.data.isActive == true
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['members', 'memberNames', 'memberPhotos', 'deckDistrictIds'])
+        && after.difference(before) == [request.auth.uid].toSet()
+        && before.difference(after).size() == 0
+        && request.resource.data.get('deckDistrictIds', []).toSet()
+             .hasAll(resource.data.get('deckDistrictIds', []))
+        && onlyTouchesOwnKey('memberNames')
+        && onlyTouchesOwnKey('memberPhotos');
     }
 
     // Host removing exactly one other member together with that member's keys.
@@ -292,12 +298,12 @@ service cloud.firestore {
     // doc's own client-written `tier` field. Free cap checked FIRST so the
     // extra document read only happens for a squad actually exceeding 3.
     //
-    // Deploy A: reads stay open (1.2.0 joins by a PIN query); deploy B makes
-    // them members-only. Squad chat works here, but chat push does not:
-    // `memberPushTokens` is write-locked until deploy B. `filters` and `likes` are still writable by any
-    // member (known limit, see the plan's Risks).
+    // Deploy B: reads are members-only; joining goes through squadPins.
+    // `filters` and `likes` are still writable by any member (known limit,
+    // see the plan's Risks).
     match /squads/{squadId} {
-      allow read: if request.auth != null;
+      allow read: if request.auth != null
+        && request.auth.uid in resource.data.members;
       allow create: if request.auth != null
         && request.resource.data.hostId == request.auth.uid
         && request.resource.data.members == [request.auth.uid]
@@ -308,9 +314,11 @@ service cloud.firestore {
         // pin is immutable for clients; backfillSquadPins re-PINs via the Admin SDK.
         && request.resource.data.get('pin', null) == resource.data.get('pin', null)
         && squadMembersAndActiveOk()
-        // Joining (the only legitimate non-member write) needs an active squad.
-        && (resource.data.isActive == true || request.auth.uid in resource.data.members)
-        && (squadMapsOwnKeyOnly() || hostEndsSquad() || hostRemovesOneMember())
+        && (
+          (request.auth.uid in resource.data.members
+            && (squadMapsOwnKeyOnly() || hostEndsSquad() || hostRemovesOneMember()))
+          || nonMemberSelfJoin()
+        )
         && (
           request.resource.data.members.size() <= 3
           || request.resource.data.members.size()

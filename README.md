@@ -216,7 +216,7 @@ Never used for ranking: date of birth, gender, dietary needs (dietary stays a
 filter). The LGBTQ+ signal syncs only after a consent prompt.
 
 Server pieces are staged here and deployed from the Creator webapp repo:
-`firestore.rules` (rules deploy A), `firestore.rules.deploy-b`,
+`firestore.rules` (the one live ruleset, shared with the webapp),
 `firestore.indexes.json`, `cloud-functions/publishVenuePopularity.js`,
 `cloud-functions/refreshDistrictVenues.js` and the Admin scripts in
 `scripts/admin/`. The deploy order and the Play Data safety changes are in

@@ -319,8 +319,7 @@ deploy B.
 
 | File | What |
 |---|---|
-| `firestore.rules` | **Rules deploy A**: the full live ruleset plus the squad hardening, `squadPins` and the Phase 2 blocks. Safe for the 1.2.0 build |
-| `firestore.rules.deploy-b` | **Rules deploy B**: deploy A with members-only squad reads and the non-member self-join limits. Copy any later change to `firestore.rules` into it before deploying |
+| `firestore.rules` | **The one live ruleset** (shared with the webapp; deploy B, live since 2026-11-28): members-only squad reads, `squadPins`, the Phase 2 blocks and squad chat. Test with `node scripts/admin/check-rules.js`, then copy to the webapp repo and deploy whole |
 | `firestore.indexes.json` | Indexes, TTL and exemptions above. Carries the webapp's own index too |
 | `cloud-functions/publishVenuePopularity.js` | New scheduled function (every 20 min, Africa/Johannesburg). Param `POPULARITY_MIN_DISTINCT_SWIPERS` (default 5, never below 3) |
 | `cloud-functions/refreshDistrictVenues.js` | Enrichment behind `FSQ_ENRICH_STUBS`, `FSQ_ENRICH_VERIFIED_FOR` (must equal the file's `PLACES_API_VERSION`) and the `FSQ_ENRICH_CANARY` district list; LGBTQ+ markers set `lgbtqFriendly`; `gay bar → bar`, `gay club → club` |
@@ -366,15 +365,14 @@ first.
    per-call price is confirmed unchanged, `FSQ_ENRICH_CANARY` to one district,
    `FSQ_ENRICH_STUBS=true`; redeploy, compare the billed price after a run,
    then clear the canary list.
-7. **Rules deploy B**: rerun `backfillSquadPins.js --confirm`, wait until old
+7. ✅ **Done 2026-11-28** (deploy B is live; the PIN back-fill was skipped as the app had no users). Original step: **Rules deploy B**: rerun `backfillSquadPins.js --confirm`, wait until old
    builds are near 0% in Play Console (prompt updates through
-   `appUpdates.ts`), deploy `firestore.rules.deploy-b` as the ruleset, then
+   `appUpdates.ts`), deploy deploy B as the ruleset, then
    drop the squads `(pin, isActive)` index and the legacy PIN query in
    `squadService.ts`. Squad chat push stores Expo tokens in
    `squads/{id}.memberPushTokens`, which deploy A lets any signed-in user
    read: release chat push only with deploy B, or turn on Expo enhanced push
-   security first. `firestore.rules.deploy-b` does not yet have the chat
-   (`messages`, `memberPushTokens`) changes; copy them in before deploying.
+   security first.
 
 Every functions deploy stays scoped (`--only functions:<name>`).
 

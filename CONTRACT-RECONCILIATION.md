@@ -502,8 +502,8 @@ joining an active squad only; host end and host remove-one-member paths),
 `squadPins/{pin}`, owner-only `users/{uid}/tasteProfile` and `squadSeen`,
 `deckConfig` (admin write), `venuePopularity` (server write) and
 `popularityState` (server only), and the `publishedAt` lock. It is safe for
-the live 1.2.0 app. `firestore.rules.deploy-b` is the same with members-only
-squad reads; it goes out last, after old builds are near 0%. Copy both into
+the live 1.2.0 app. Deploy B (now the single `firestore.rules`, live since
+2026-11-28) is the same with members-only squad reads; it goes out last, after old builds are near 0%. Copy both into
 the webapp repo and deploy them whole (a deploy replaces the ruleset), with
 `firestore.indexes.json` (new collection-group and TTL overrides).
 

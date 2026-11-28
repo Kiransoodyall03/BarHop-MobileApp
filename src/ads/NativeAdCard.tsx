@@ -3,7 +3,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type { NativeAd } from 'react-native-google-mobile-ads';
 import { adsModule, NATIVE_AD_UNIT_ID } from './adsModule';
 import { useThemedStyles } from '../theme/ThemeContext';
-import type { ThemeColors } from '../theme/colors';
+import { inkScrim, type ThemeColors } from '../theme/colors';
 
 /**
  * Native ad rendered as a deck card.
@@ -17,8 +17,11 @@ import type { ThemeColors } from '../theme/colors';
  *    they are the sole legitimate tap targets. Nothing else is clickable and
  *    no programmatic/synthetic click events exist anywhere in the app.
  * 3. Nothing overlays the ad content: the deck suppresses LIKE/NOPE stamps
- *    and the swipe-up gesture for ad cards, and the Sponsored badge + skip
- *    hint sit in our own chrome outside the registered assets.
+ *    and the swipe-up gesture for ad cards, and SwipeDeck never draws its
+ *    NOPE/YEAH swipe effects while an ad is the top card or the next card
+ *    (the venue in front of an ad shows the plain stamps instead). The
+ *    Sponsored badge + skip hint sit in our own chrome outside the registered
+ *    assets.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 export default function NativeAdCard() {
@@ -137,7 +140,7 @@ const createStyles = (colors: ThemeColors) =>
       top: 14,
       left: 14,
       zIndex: 5,
-      backgroundColor: 'rgba(10, 5, 8, 0.7)',
+      backgroundColor: inkScrim(0.7),
       borderRadius: 999,
       paddingHorizontal: 12,
       paddingVertical: 5,

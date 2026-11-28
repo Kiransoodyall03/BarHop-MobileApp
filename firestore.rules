@@ -1,0 +1,561 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Firestore security rules — BarHop (B2B Creator webapp + Consumer mobile app).
+//
+// ⚠️  These live in the shared Firebase project (barhop-creator-webapp-ee9a8).
+// Deploy from the Creator webapp repo or paste into Firebase console →
+// Firestore → Rules.
+//
+// ⚠️  A rules deploy REPLACES the entire published ruleset — there is no merge.
+// This file is the ruleset that was live on 2026-09-12, PLUS the four
+// collections that were missing from it (friendCodes, friendships, userLikes,
+// borderCatalog). Deploy it whole, or whatever it omits is dropped
+// project-wide.
+//
+// WHAT THE GAP WAS COSTING (all of it silent — Firestore denies by default):
+//   • The entire Friends tab: listener, add-by-code, accept, remove.
+//   • Friend matching, which reads userLikes.
+//   • Right-swipes for anyone with socialDiscoveryEnabled — recordSwipe puts
+//     the userLikes write in the SAME atomic writeBatch as the swipe record,
+//     so one denied write failed all three and the swipe never stuck.
+//   • Pro Rewind for EVERYONE — undoSwipeRecord batches an unconditional
+//     userLikes write, so the card animated back while swipedVenues kept the
+//     record and the venue never returned to the deck.
+//   • Border Studio art (this one degraded safely to built-in borders).
+//
+// ── RULES DEPLOY A (Night Engine, additive; safe for the live 1.2.0 build) ───
+// Every client path in 1.2.0 still passes. What this deploy adds:
+//   • squads create: members == [uid] and isActive == true (old builds already
+//     write exactly this). squads update: hostId fixed, pin host-only,
+//     memberPhotos/memberLocations/memberNames own-key only, joining needs an
+//     active squad, and the host may end a squad (dropping memberLocations
+//     whole) or remove one member with that member's keys.
+//   • squadPins/{pin}: PIN → squad lookup; get only, never list.
+//   • users/{uid}/tasteProfile and users/{uid}/squadSeen: owner only.
+//   • deckConfig (admin write), venuePopularity (server write),
+//     popularityState (server only, admin read).
+//   • venues.publishedAt: set once to request.time at first publish, then locked.
+// Squad READS stay open to any signed-in user here, because 1.2.0 joins by a
+// PIN query. firestore.rules.deploy-b makes them members-only; deploy it only
+// after the PIN back-fill reruns and old builds are near 0% (see
+// DEPLOYMENT-READINESS.md, "Night Engine deploy order").
+// ─────────────────────────────────────────────────────────────────────────────
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================
+    // HELPER FUNCTIONS
+    // =========================================================
+    function isVenueOwner(venueId) {
+      return get(/databases/$(database)/documents/venues/$(venueId)).data.ownerId == request.auth.uid;
+    }
+
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'kiransoodyall03@gmail.com';
+    }
+
+    function isPaidTier(tier) {
+      return tier == 'starter' || tier == 'pro' || tier == 'enterprise';
+    }
+
+    function tierUnchanged(field) {
+      return request.resource.data.get(field, null) ==
+             (resource == null ? null : resource.data.get(field, null));
+    }
+
+    function squadMemberCap(hostId) {
+      return get(/databases/$(database)/documents/users/$(hostId))
+        .data.get('consumerTier', 'free') == 'pro' ? 7 : 3;
+    }
+
+    // ── Friends helpers ─────────────────────────────────────────────────────
+    // Deterministic friendship document ID for a pair of uids. Mirrors
+    // friendshipIdFor() in the mobile app's types.ts — the two must agree
+    // exactly or every friendship read is denied.
+    function friendshipId(a, b) {
+      return a < b ? a + '_' + b : b + '_' + a;
+    }
+
+    // Read access to someone's userLikes is DERIVED LIVE from the friendship
+    // document, so unfriending revokes it immediately with no cleanup pass.
+    function isAcceptedFriend(me, other) {
+      let fid = friendshipId(me, other);
+      return exists(/databases/$(database)/documents/friendships/$(fid))
+        && get(/databases/$(database)/documents/friendships/$(fid)).data.status == 'accepted';
+    }
+
+    // True when a write touches no key of `mapField` besides the caller's own
+    // uid. Stops one party overwriting the other's denormalized profile
+    // snapshot — most importantly their push token.
+    function onlyTouchesOwnKey(mapField) {
+      let before = resource.data.get(mapField, {});
+      let after = request.resource.data.get(mapField, {});
+      return before == after
+        || after.diff(before).affectedKeys().hasOnly([request.auth.uid]);
+    }
+
+    // ── Squad helpers (rules deploy A) ──────────────────────────────────────
+    function isSquadHost() {
+      return request.auth.uid == resource.data.hostId;
+    }
+
+    // The three per-member maps, each touched only at the caller's own key.
+    // Deploy A keeps squad reads open, so push tokens must not be stored on the
+    // squad doc yet (anyone signed in could read them). Deploy B allows own-key.
+    function pushTokensUnchanged() {
+      return request.resource.data.get('memberPushTokens', {})
+        == resource.data.get('memberPushTokens', {});
+    }
+
+    function squadMapsOwnKeyOnly() {
+      return onlyTouchesOwnKey('memberPhotos')
+        && onlyTouchesOwnKey('memberLocations')
+        && onlyTouchesOwnKey('memberNames')
+        && pushTokensUnchanged();
+    }
+
+    // Host ending the squad: isActive false and every live location gone at
+    // once (the new build sends memberLocations: deleteField()).
+    function hostEndsSquad() {
+      return isSquadHost()
+        && request.resource.data.get('isActive', true) == false
+        && !('memberLocations' in request.resource.data)
+        && onlyTouchesOwnKey('memberPhotos')
+        && onlyTouchesOwnKey('memberNames')
+        && pushTokensUnchanged();
+    }
+
+    // True when `mapField` only LOSES keys, all of them in `keys` (a set).
+    function onlyDropsKeys(mapField, keys) {
+      let d = request.resource.data.get(mapField, {}).diff(resource.data.get(mapField, {}));
+      return d.addedKeys().size() == 0
+        && d.changedKeys().size() == 0
+        && d.removedKeys().difference(keys).size() == 0;
+    }
+
+    // Host removing exactly one other member together with that member's keys.
+    // Members change only by self-join, self-leave or a host removal; isActive only by the host ending it.
+    function squadMembersAndActiveOk() {
+      let before = resource.data.members.toSet();
+      let after = request.resource.data.members.toSet();
+      let me = [request.auth.uid].toSet();
+      return (request.resource.data.isActive == resource.data.isActive
+          || (isSquadHost() && request.resource.data.isActive == false))
+        && (after == before
+          || (after.difference(before) == me && before.difference(after).size() == 0)
+          || (before.difference(after) == me && after.difference(before).size() == 0)
+          || hostRemovesOneMember());
+    }
+
+    function hostRemovesOneMember() {
+      let before = resource.data.members.toSet();
+      let after = request.resource.data.members.toSet();
+      let gone = before.difference(after);
+      return isSquadHost()
+        && after.difference(before).size() == 0
+        && gone.size() == 1
+        && !(request.auth.uid in gone)
+        && onlyDropsKeys('memberPhotos', gone)
+        && onlyDropsKeys('memberLocations', gone)
+        && onlyDropsKeys('memberNames', gone)
+        && onlyDropsKeys('memberPushTokens', gone);
+    }
+
+    // venues.publishedAt: unchanged once set; only settable to request.time
+    // (serverTimestamp()) on the write that flips published false -> true.
+    // Missing publishedAt means "not new" to the app, and is never back-filled.
+    function publishedAtLocked() {
+      let before = resource.data.get('publishedAt', null);
+      let after = request.resource.data.get('publishedAt', null);
+      return after == before
+        || (before == null
+            && after == request.time
+            && resource.data.get('published', false) == false
+            && request.resource.data.get('published', false) == true);
+    }
+
+    // =========================================================
+    // USERS COLLECTION
+    // =========================================================
+    match /users/{userId} {
+      allow read: if request.auth != null
+        && (request.auth.uid == userId || isAdmin());
+
+      // PAID TIER INTEGRITY. Users own their profile but must NOT be able to
+      // grant themselves a paid tier. consumerTier is written ONLY by the
+      // revenueCatWebhook, subscriptionTier ONLY by the Paystack webhook, and
+      // proGrant* ONLY by redeemVoucher — all Admin SDK, which bypasses rules.
+      allow write: if request.auth != null && request.auth.uid == userId
+        && tierUnchanged('consumerTier')
+        && tierUnchanged('consumerTierUpdatedAt')
+        && tierUnchanged('consumerTierSource')
+        && tierUnchanged('subscriptionTier')
+        && tierUnchanged('proGrantExpiresAt')
+        && tierUnchanged('proGrantCode');
+
+      // Subcollection rules do NOT inherit from the parent match.
+      match /swipedVenues/{venueId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+
+      // Night Engine taste profile (tasteProfile/current). Owner only, and
+      // deliberately NO admin read: it can hold an LGBTQ+ signal (synced only
+      // after the user's explicit consent).
+      match /tasteProfile/{docId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+
+      // Venues this member judged in one squad. Owner only, capped at 3 000
+      // ids (the app compacts to the newest 2 000 at the cap).
+      match /squadSeen/{squadId} {
+        allow read, delete: if request.auth != null && request.auth.uid == userId;
+        allow create, update: if request.auth != null && request.auth.uid == userId
+          && request.resource.data.venueIds is list
+          && request.resource.data.venueIds.size() <= 3000;
+      }
+    }
+
+    // =========================================================
+    // VENUES COLLECTION & B2B SUBCOLLECTIONS
+    // =========================================================
+    match /venues/{venueId} {
+      allow read: if request.auth != null
+        && (resource.data.ownerId == request.auth.uid
+          || resource.data.published == true
+          || isAdmin());
+
+      allow delete: if request.auth != null && resource.data.ownerId == request.auth.uid;
+
+      allow update: if request.auth != null
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.get('subscriptionTier', 'trial')
+           == resource.data.get('subscriptionTier', 'trial')
+        && (
+          !(resource.data.get('published', false) == false
+            && request.resource.data.get('published', false) == true)
+          || isPaidTier(resource.data.get('subscriptionTier', 'trial'))
+        )
+        && publishedAtLocked();
+
+      allow create: if request.auth != null
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.get('published', false) == false
+        && request.resource.data.get('subscriptionTier', 'trial') == 'trial'
+        && !('publishedAt' in request.resource.data);
+
+      match /reservations/{reservationId} {
+        allow read, write: if request.auth != null && isVenueOwner(venueId);
+      }
+
+      match /staff/{staffId} {
+        allow read, write: if request.auth != null && isVenueOwner(venueId);
+      }
+
+      // Daily interaction logs. A signed-in consumer may record exactly ONE
+      // interaction per write; groupMatches is deliberately absent (written
+      // server-side by onSquadMatch, or N members would inflate it N-fold).
+      match /analytics/{analyticsId} {
+        allow read, write: if request.auth != null && isVenueOwner(venueId);
+
+        allow create: if request.auth != null
+          && request.resource.data.keys().hasOnly(['date', 'swipedRight', 'swipedLeft', 'clickThroughs'])
+          && request.resource.data.date is timestamp
+          && request.resource.data.get('swipedRight', 0) is int
+          && request.resource.data.get('swipedLeft', 0) is int
+          && request.resource.data.get('clickThroughs', 0) is int
+          && request.resource.data.get('swipedRight', 0) >= 0
+          && request.resource.data.get('swipedLeft', 0) >= 0
+          && request.resource.data.get('clickThroughs', 0) >= 0
+          && request.resource.data.get('swipedRight', 0)
+             + request.resource.data.get('swipedLeft', 0)
+             + request.resource.data.get('clickThroughs', 0) == 1;
+
+        allow update: if request.auth != null
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['date', 'swipedRight', 'swipedLeft', 'clickThroughs'])
+          && request.resource.data.get('swipedRight', 0) >= resource.data.get('swipedRight', 0)
+          && request.resource.data.get('swipedLeft', 0) >= resource.data.get('swipedLeft', 0)
+          && request.resource.data.get('clickThroughs', 0) >= resource.data.get('clickThroughs', 0)
+          && (request.resource.data.get('swipedRight', 0) - resource.data.get('swipedRight', 0))
+             + (request.resource.data.get('swipedLeft', 0) - resource.data.get('swipedLeft', 0))
+             + (request.resource.data.get('clickThroughs', 0) - resource.data.get('clickThroughs', 0)) == 1;
+      }
+    }
+
+    // =========================================================
+    // SQUADS (mobile app group swipe sessions)
+    // =========================================================
+    // Server-side member cap keyed on the HOST'S PINNED tier, not the squad
+    // doc's own client-written `tier` field. Free cap checked FIRST so the
+    // extra document read only happens for a squad actually exceeding 3.
+    //
+    // Deploy A: reads stay open (1.2.0 joins by a PIN query); deploy B makes
+    // them members-only. Squad chat works here, but chat push does not:
+    // `memberPushTokens` is write-locked until deploy B. `filters` and `likes` are still writable by any
+    // member (known limit, see the plan's Risks).
+    match /squads/{squadId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.hostId == request.auth.uid
+        && request.resource.data.members == [request.auth.uid]
+        && request.resource.data.isActive == true;
+
+      allow update: if request.auth != null
+        && request.resource.data.hostId == resource.data.hostId
+        // pin is immutable for clients; backfillSquadPins re-PINs via the Admin SDK.
+        && request.resource.data.get('pin', null) == resource.data.get('pin', null)
+        && squadMembersAndActiveOk()
+        // Joining (the only legitimate non-member write) needs an active squad.
+        && (resource.data.isActive == true || request.auth.uid in resource.data.members)
+        && (squadMapsOwnKeyOnly() || hostEndsSquad() || hostRemovesOneMember())
+        && (
+          request.resource.data.members.size() <= 3
+          || request.resource.data.members.size()
+             <= squadMemberCap(resource.data.hostId)
+        );
+      // no delete — squads end via isActive: false
+
+      // Squad chat. Members only; append-only (no edit/delete in v1).
+      function isSquadMember() {
+        return request.auth != null
+          && request.auth.uid in get(/databases/$(database)/documents/squads/$(squadId)).data.members;
+      }
+      match /messages/{msgId} {
+        allow read: if isSquadMember();
+        allow create: if isSquadMember()
+          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'text', 'venueId', 'venueName', 'createdAt',
+                                                    'kind', 'sticker', 'gifUrl', 'gifW', 'gifH', 'bubble'])
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.senderName is string
+          && request.resource.data.senderName.size() <= 60
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 500
+          && request.resource.data.createdAt == request.time
+          && chatExtrasValid()
+          // Only the SENDER needs Pro; the users/ get() runs only when a Pro extra is present.
+          && (!usesProChatExtra() || isProUser());
+      }
+      function chatExtrasValid() {
+        let d = request.resource.data;
+        return d.get('kind', 'text') in ['text', 'venue', 'sticker', 'gif']
+          && (!('sticker' in d) || (d.sticker is string && d.sticker.size() <= 40))
+          && (!('bubble' in d) || (d.bubble is string && d.bubble.size() <= 20))
+          && (!('gifUrl' in d) || (d.gifUrl is string && d.gifUrl.size() <= 512 && d.gifUrl.matches('^https://media[0-9]*[.]giphy[.]com/.*')))
+          // Bounded so a hand-written message can't produce a giant row in every member's list.
+          && (!('gifW' in d) || (d.gifW is number && d.gifW > 0 && d.gifW <= 2000))
+          && (!('gifH' in d) || (d.gifH is number && d.gifH > 0 && d.gifH <= 2000))
+          // Every member downloads the last 100 messages, so no field may be unbounded.
+          && (!('venueId' in d) || (d.venueId is string && d.venueId.size() <= 128))
+          && (!('venueName' in d) || (d.venueName is string && d.venueName.size() <= 120));
+      }
+      function usesProChatExtra() {
+        let d = request.resource.data;
+        return d.get('kind', 'text') == 'gif'
+          || 'gifUrl' in d
+          || 'bubble' in d
+          || ('sticker' in d && !d.sticker.matches('^starter/.*'));
+      }
+      // Voucher Pro (proGrantExpiresAt, server-written) counts too, matching useConsumerSubscription.
+      function isProUser() {
+        let u = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+        return u.get('consumerTier', 'free') == 'pro'
+          || u.get('proGrantExpiresAt', timestamp.value(0)) > request.time;
+      }
+    }
+
+    // squadPins/{pin} — PIN → squad lookup, so a join is one get() instead of
+    // a query over every squad. Never listable (no PIN enumeration), never
+    // updated: a clash on create IS the uniqueness check (create on an
+    // existing doc is an update, and is denied). getAfter() lets the client
+    // batch it with the squad create.
+    match /squadPins/{pin} {
+      allow get: if request.auth != null;
+      allow list: if false;
+      allow update: if false;
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['squadId', 'hostId', 'createdAt'])
+        && request.resource.data.hostId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/squads/$(request.resource.data.squadId)).data.hostId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/squads/$(request.resource.data.squadId)).data.pin == pin
+        && getAfter(/databases/$(database)/documents/squads/$(request.resource.data.squadId)).data.isActive == true;
+      allow delete: if request.auth != null
+        && (resource == null || resource.data.hostId == request.auth.uid);
+    }
+
+    // =========================================================
+    // FRIENDS (mobile app asynchronous solo-mode matching)
+    // =========================================================
+    // ⚠️  ALL THREE WERE MISSING from the published ruleset — see the file
+    // header for what that was silently breaking.
+
+    // Reverse lookup from a shareable code to a uid. Readable by any signed-in
+    // user: that IS the invite mechanism, and it exists precisely because
+    // users/{uid} is owner-read-only. Immutable once claimed.
+    match /friendCodes/{code} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt']);
+      allow update, delete: if false;
+    }
+
+    // Readable and writable ONLY by the two participants. The `users` array is
+    // denormalized onto the document so this is a field comparison rather than
+    // a get() — which keeps it clear of the per-request document-access limit
+    // no matter how many friends someone has.
+    match /friendships/{pairId} {
+      // The `resource == null` arm is LOAD-BEARING. Sending a request starts
+      // with a transactional get() of a pair document that does NOT exist yet,
+      // and for a missing document Firestore evaluates this with `resource`
+      // null — so `resource.data.users` would throw and DENY every first-time
+      // friend request.
+      allow read: if request.auth != null
+        && (resource == null || request.auth.uid in resource.data.users);
+
+      allow create: if request.auth != null
+        && request.auth.uid in request.resource.data.users
+        && request.resource.data.users.size() == 2
+        && request.resource.data.status == 'pending'
+        && request.resource.data.requestedBy == request.auth.uid;
+
+      // CONSENT IS THE WHOLE POINT. Without the status clause the REQUESTER
+      // could flip their own pending request to 'accepted' and befriend
+      // someone who never agreed — which would then hand them read access to
+      // that person's userLikes below. pending -> accepted is therefore
+      // allowed only for the party who did NOT send it.
+      allow update: if request.auth != null
+        && request.auth.uid in resource.data.users
+        && request.resource.data.users == resource.data.users
+        && request.resource.data.requestedBy == resource.data.requestedBy
+        && onlyTouchesOwnKey('profiles')
+        && (
+          request.resource.data.status == resource.data.status
+          || (resource.data.status == 'pending'
+              && request.resource.data.status == 'accepted'
+              && request.auth.uid != resource.data.requestedBy)
+        );
+
+      // Either side may delete — this is both "decline" and "unfriend", and it
+      // is the revocation mechanism for the userLikes read below.
+      allow delete: if request.auth != null && request.auth.uid in resource.data.users;
+    }
+
+    // Venue IDs a user right-swiped in SOLO mode — the projection friends read
+    // to derive matches. Right-swipes only: a friend must never learn that you
+    // swiped LEFT on somewhere.
+    match /userLikes/{ownerUid} {
+      allow read: if request.auth != null
+        && (request.auth.uid == ownerUid || isAcceptedFriend(request.auth.uid, ownerUid));
+      allow write: if request.auth != null && request.auth.uid == ownerUid;
+    }
+
+    // =========================================================
+    // BORDER CATALOG — premium card/avatar frame art
+    // =========================================================
+    // borderCatalog/current: published from the admin Border Studio, read once
+    // per launch by every signed-in client. This is what lets new frame art
+    // appear without an app release. The app degrades safely without it, so
+    // this was a silent gap rather than a broken feature.
+    match /borderCatalog/{document} {
+      allow read: if request.auth != null;
+      allow write: if isAdmin();
+    }
+
+    // =========================================================
+    // NIGHT ENGINE — deck config and anonymous venue popularity
+    // =========================================================
+    // deckConfig/current: remote tuning for the swipe deck, read through
+    // normalizeDeckConfig() in the app (bad values clamp to defaults).
+    match /deckConfig/{document} {
+      allow read: if request.auth != null;
+      allow write: if isAdmin();
+    }
+
+    // venuePopularity/current: banded 5..100 scores + trending, published only
+    // by the publishVenuePopularity function (Admin SDK).
+    match /venuePopularity/{document} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    // popularityState/*: the function's lease, cursors and nightly counts
+    // (swipers keyed by a nightly HMAC, 48 h TTL). Server only.
+    match /popularityState/{document} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // =========================================================
+    // ITINERARIES (mobile app night-out planner)
+    // =========================================================
+    match /itineraries/{itineraryId} {
+      allow read, write: if request.auth != null && (
+        itineraryId == request.auth.uid ||
+        (exists(/databases/$(database)/documents/squads/$(itineraryId)) &&
+         request.auth.uid in get(/databases/$(database)/documents/squads/$(itineraryId)).data.members)
+      );
+    }
+
+    // =========================================================
+    // VOUCHERS — time-boxed Pro giveaway codes
+    // =========================================================
+    // Consumers get NO access at all, not even read. Redemption happens inside
+    // the redeemVoucher callable (Admin SDK, bypasses these rules).
+    match /voucherCodes/{code} {
+      allow read, write: if isAdmin();
+    }
+
+    match /voucherRedemptions/{redemptionId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // =========================================================
+    // DISTRICTS — server-only config + shared Foursquare snapshots
+    // =========================================================
+    // Written EXCLUSIVELY by refreshDistrictVenues through the Admin SDK,
+    // which bypasses these rules — so every client write is denied at no cost
+    // to the function, and no client can poison a shared district cache.
+    match /districts/{districtId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /districtIndex/{document} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    match /districtVenues/{districtId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    // =========================================================
+    // API USAGE (admin console)
+    // =========================================================
+    match /apiUsage/{document} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // =========================================================
+    // FINANCE — expense ledger for the Revenue & Expenses tab
+    // =========================================================
+    match /expenseRecurring/{expenseId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /expenseOneOff/{expenseId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /financeSettings/{document} {
+      allow read, write: if isAdmin();
+    }
+
+  }
+}

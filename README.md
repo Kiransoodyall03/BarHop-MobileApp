@@ -18,7 +18,8 @@ src/
   screens/AuthScreen.tsx       Email/password + Google sign-in, dark UI
   screens/SwipeScreen.tsx      Deck swiper, gradient cards, LIKE/NOPE stamps
   services/authService.ts      Auth flows + consumer user-doc bootstrap
-  services/venueService.ts     fetchPublishedVenues, fetchSwipedVenueIds
+  services/venueService.ts     fetchPublishedVenues, fetchReachVenues
+  deck/                        Night Engine: pure ranking + deck session (no React/Firebase)
   services/swipeService.ts     recordSwipe(): atomic writeBatch → history + analytics
 firestore.rules.example        Rules the shared Firebase project MUST include
 .env.example                   Template for required environment variables
@@ -122,8 +123,8 @@ Notes:
   sound). Genre filtering is *at-least-one overlap* against
   `categories ∪ musicGenres`; venues missing filter data are kept, not
   dropped (the B2B webapp doesn't write those fields yet — sample venues do).
-- **Rewind undoes side-effects**: deletes the `swipedVenues` history doc
-  (solo) or removes the like from the squad doc (right-swipes) so no phantom
+- **Rewind undoes side-effects**: writes the previous `swipedVenues` record
+  back, or deletes it when there was none (solo), or removes the like from the squad doc (right-swipes) so no phantom
   matches; venue analytics keep both interactions.
 - Blocked operations throw `SquadLimitError` / `ItineraryLimitError` (the
   write never happens) and the UI raises `ProUpsellModal` — never a crash.
@@ -161,7 +162,7 @@ times between stops, and Uber / Maps deep links.
 
 Free-tier monetization lives in [src/ads/](./src/ads/):
 
-- **Native ad cards in the deck** — `injectAdCards` inserts one ad slot after
+- **Native ad cards in the deck** — `placeAds` inserts one ad slot after
   every 8 venues. `NativeAdCard` renders it with a Sponsored badge and a
   "Learn More" CTA.
 - **15 swipes per session** — venue swipes (solo + squad) decrement the
@@ -192,6 +193,38 @@ The native module is only ever touched through the guarded loader
 - Never click real ads in your own app once live unit IDs are configured —
   use test IDs for all development.
 
+## Night Engine (personalised deck)
+
+The deck is ranked on the phone by the pure engine in [src/deck/](./src/deck/)
+(no React, Firebase or clock access; time is passed in), driven by
+`src/hooks/useDeckSession.ts`. It learns taste from swipes and implicit signals,
+reads the moment (time of night, opening hours, distance), blends squad and
+friends' likes, keeps about 1 in 6 cards a wildcard, leans toward a "next stop"
+after a like, and re-ranks the cards still to come after every swipe. The top
+card and the visible next card never change. One reason chip at most per card.
+
+| Data | Where | Notes |
+| --- | --- | --- |
+| Taste profile | AsyncStorage `barhop.taste.v1.{uid}` + `users/{uid}/tasteProfile/current` | Owner only. Reset (free every 60 days, Pro any time) and delete in Profile |
+| Swipe record v2 | `users/{uid}/swipedVenues/{venueId}` | Second-chance rules; left swipes expire after 18 months |
+| Squad "seen" | `users/{uid}/squadSeen/{squadId}` | Owner only, 30 days |
+| Remote tuning | `deckConfig/current` | Admin-written; `enabled:false` switches to the fallback order |
+| Popularity | `venuePopularity/current` | Anonymous banded scores from `publishVenuePopularity` |
+| Squad PINs | `squadPins/{pin}` | PIN → squad lookup (rules deploy A) |
+
+Never used for ranking: date of birth, gender, dietary needs (dietary stays a
+filter). The LGBTQ+ signal syncs only after a consent prompt.
+
+Server pieces are staged here and deployed from the Creator webapp repo:
+`firestore.rules` (rules deploy A), `firestore.rules.deploy-b`,
+`firestore.indexes.json`, `cloud-functions/publishVenuePopularity.js`,
+`cloud-functions/refreshDistrictVenues.js` and the Admin scripts in
+`scripts/admin/`. The deploy order and the Play Data safety changes are in
+[DEPLOYMENT-READINESS.md](./DEPLOYMENT-READINESS.md) Part 6. Offline checks:
+`node scripts/admin/check-functions.js`; rules against the emulator:
+`node scripts/admin/check-rules.js` (deploy A) or `… b` (deploy B). The deck
+simulator lives in `scripts/deck-sim/`.
+
 ## Verifying the MVP end-to-end
 
 1. Publish at least one venue from the Creator webapp (`published == true`).
@@ -203,4 +236,5 @@ The native module is only ever touched through the guarded loader
      and a valid `date` timestamp.
 5. Open the Creator dashboard → Impressions / Right Swipes / Left Swipes
    reflect the swipes. **Loop closed.**
-6. Reload the app — swiped venues never reappear.
+6. Reload the app — liked venues never reappear; a passed venue returns only
+   as a "second look" (see Night Engine).

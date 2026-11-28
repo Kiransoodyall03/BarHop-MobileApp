@@ -11,25 +11,32 @@ import { useAuth } from '../context/AuthContext';
 import AuthScreen from '../screens/AuthScreen';
 import PaywallScreen from '../screens/PaywallScreen';
 import AreaSelectorScreen from '../screens/AreaSelectorScreen';
+import TutorialScreen from '../tutorial/TutorialScreen';
 import OnboardingNavigator from './OnboardingNavigator';
 import MainTabs from './MainTabs';
+import SquadChatScreen from '../screens/SquadChatScreen';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import type { ThemeColors } from '../theme/colors';
 
 export type RootStackParamList = {
   Auth: undefined;
   Onboarding: undefined;
+  // First-run walkthrough, shown once between onboarding and the main app.
+  Tutorial: undefined;
   Main: undefined;
   // `source` records which upsell surface opened the paywall — useful for
   // conversion attribution later; nothing reads it yet.
   Paywall: { source?: string } | undefined;
   AreaSelector: undefined;
+  // The same walkthrough, reopened from Profile. Finishing it just closes it.
+  TutorialReplay: undefined;
+  SquadChat: { squadId: string };
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
 export default function AppNavigator() {
-  const { user, initializing, profileLoading, needsOnboarding } = useAuth();
+  const { user, initializing, profileLoading, needsOnboarding, needsTutorial } = useAuth();
   const { mode, colors } = useTheme();
   const styles = useThemedStyles(createStyles);
 
@@ -63,9 +70,15 @@ export default function AppNavigator() {
           <Stack.Screen name="Auth" component={AuthScreen} />
         ) : needsOnboarding ? (
           <Stack.Screen name="Onboarding" component={OnboardingNavigator} />
+        ) : needsTutorial ? (
+          // Gates the main app the same way onboarding does, so a new user never
+          // sees Discover flash up behind it. Also catches accounts that predate
+          // the tutorial — they get it once on their next launch.
+          <Stack.Screen name="Tutorial" component={TutorialScreen} />
         ) : (
           <>
             <Stack.Screen name="Main" component={MainTabs} />
+            <Stack.Screen name="SquadChat" component={SquadChatScreen} />
             {/* Root-level so every tab and modal can reach it via
                 navigation.navigate('Paywall') — React Navigation walks up. */}
             <Stack.Screen
@@ -79,6 +92,16 @@ export default function AppNavigator() {
               name="AreaSelector"
               component={AreaSelectorScreen}
               options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
+            />
+            {/* Gestures off: horizontal swipes belong to the tutorial's pager. */}
+            <Stack.Screen
+              name="TutorialReplay"
+              component={TutorialScreen}
+              options={{
+                presentation: 'fullScreenModal',
+                animation: 'slide_from_bottom',
+                gestureEnabled: false,
+              }}
             />
           </>
         )}

@@ -8,7 +8,7 @@ import { useOnboarding } from './OnboardingContext';
 import { useAuth } from '../../context/AuthContext';
 import { ageFromDob } from '../../services/profileService';
 import { useThemedStyles } from '../../theme/ThemeContext';
-import type { ThemeColors } from '../../theme/colors';
+import { withAlpha, type ThemeColors } from '../../theme/colors';
 import type { OnboardingStackParamList } from '../../navigation/OnboardingNavigator';
 
 const MIN_AGE = 18;
@@ -89,8 +89,8 @@ export default function AboutYouScreen({ navigation }: Props) {
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     underageBox: {
-      backgroundColor: 'rgba(220, 38, 38, 0.10)',
-      borderColor: colors.nope,
+      backgroundColor: withAlpha(colors.danger, 0.1),
+      borderColor: colors.danger,
       borderWidth: 1,
       borderRadius: 14,
       padding: 16,

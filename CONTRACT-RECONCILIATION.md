@@ -18,6 +18,7 @@ given.
 | 1 | Add 8 fields to `venues/{venueId}` (§6.1) | webapp | distance, distance filter, Pro filters, Vibe Check, offers |
 | 2 | Reconcile the category vocabulary (§6.6) | both + functions | genre filter correctness — **defect, live now** |
 | 3 | Widen the analytics rules (§6.2) | webapp | 2 of 4 owner dashboard KPIs — **defect, live now** |
+| 5 | Night Engine venue fields + rules deploys A/B (added later) | webapp + functions | LGBTQ+ mode, trusted ratings, "New on BarHop", squad security |
 
 Two prerequisites sit outside this document and should land first, because
 neither depends on anything here:
@@ -466,6 +467,69 @@ decided before the cache is seeded across all 11 JHB districts.
 
 ---
 
+## Change 5 — Night Engine: venue fields, rules and functions
+
+**Added 2026-11-27.** The mobile app's personalised deck (the Night Engine plan)
+reads three new owner-written venue fields and needs two rules deploys, one
+new function and an updated stub function. Everything below is specified
+here and implemented in the webapp repo; the mobile repo only stages the
+files. The app works without any of it (the fields are optional and the deck
+degrades), so none of this blocks the mobile release, except rules deploy A,
+which must land before the app release for squad PIN lookups and taste sync
+(see the deploy order in DEPLOYMENT-READINESS.md Part 6).
+
+### 5.1 Venue fields (wizard / `createVenue()` / `updateVenue()`)
+
+| Field | Type | Rule | Mobile use |
+|---|---|---|---|
+| `lgbtqFriendly` | `boolean` | An "LGBTQ+ friendly space" checkbox. Write an **explicit `false`** when unticked, never omit it on save: absent means "unknown", `false` means the owner said no. | LGBTQ+ vibe mode (Pro); such venues never get a taste chip and are never wildcards |
+| `ratingSource` | `'owner'` | Written next to `rating` whenever the owner sets one. | Labels where a rating came from. Owner ratings never feed ranking: the engine trusts only the rating on the Foursquare stub with the same `placeId` (and `inflateStub` drops a stub rating without `ratingSource`) |
+| `publishedAt` | `Timestamp` | `serverTimestamp()` on the write that flips `published` false → true, **once**. Never on create, never rewritten (unpublish/republish keeps it), never back-filled for venues already published. Send it only when the venue's `createdAt` is after the deploy-A release date: the rule can't tell a legacy venue being republished from a first publish, so a legacy venue would otherwise turn "New". | "New on BarHop" for 21 days. Missing = not new |
+
+**Rules (in deploy A):** `venues` create denies `publishedAt`; `venues` update
+requires `publishedAt` unchanged, except that it may go from absent to
+`request.time` on the publishing write. **Check the wizard's save payloads
+first:** a full-document `setDoc` that re-sends `publishedAt` unchanged is fine;
+one that sends `serverTimestamp()` on every save of a published venue, or a
+client `new Date()`, is denied.
+
+### 5.2 Rules deploys
+
+`firestore.rules` in the mobile repo is **rules deploy A**: the full live
+ruleset plus the squad hardening (create `members == [uid]` and
+`isActive == true`; `hostId` fixed; `pin` host-only; own-key-only member maps;
+joining an active squad only; host end and host remove-one-member paths),
+`squadPins/{pin}`, owner-only `users/{uid}/tasteProfile` and `squadSeen`,
+`deckConfig` (admin write), `venuePopularity` (server write) and
+`popularityState` (server only), and the `publishedAt` lock. It is safe for
+the live 1.2.0 app. `firestore.rules.deploy-b` is the same with members-only
+squad reads; it goes out last, after old builds are near 0%. Copy both into
+the webapp repo and deploy them whole (a deploy replaces the ruleset), with
+`firestore.indexes.json` (new collection-group and TTL overrides).
+
+### 5.3 Functions
+
+- **New `publishVenuePopularity`** (`cloud-functions/publishVenuePopularity.js`):
+  every 20 minutes, Africa/Johannesburg; writes `venuePopularity/current =
+  {scores, trending, publishedAt}` and server-only `popularityState/*`. Param
+  `POPULARITY_MIN_DISTINCT_SWIPERS` (default 5, clamped to ≥ 3). Export it from
+  `index.js` and deploy with `--only functions:publishVenuePopularity`.
+- **`refreshDistrictVenues`**: stubs gain `lgbtqFriendly: true` from Foursquare
+  LGBTQ+ categories (`gay bar → bar`, `gay club → club` keep the venue type),
+  and, behind `FSQ_ENRICH_STUBS` + `FSQ_ENRICH_VERIFIED_FOR` + the
+  `FSQ_ENRICH_CANARY` list, `hours`, `rating` (0–10 mapped to 0–5) with
+  `ratingSource: 'foursquare'`, `fsqPopularity` and `priceTier`. Enrichment
+  stays off until the per-call price is confirmed unchanged.
+
+### 5.4 Remote config
+
+`deckConfig/current` (admin-written in the console, any JSON, clamped by the
+app). After the first stub refresh with LGBTQ+ tags, and once the webapp
+checkbox is live, set `modes.lgbtq = true` to show the mode. `enabled: false`
+is the kill switch back to the plain fallback order.
+
+---
+
 ## Deploy order
 
 1. Set `REVENUECAT_WEBHOOK_SECRET`; deploy `revenueCatWebhook` scoped.
@@ -497,4 +561,6 @@ both deploy into the same project (§5).
 - [ ] Opening a details sheet increments `clickThroughs`; dashboard Profile Expansions moves
 - [ ] A squad match increments `groupMatches`; dashboard Group Matches moves
 - [ ] Stub swipes still write **no** `venues/{stubId}/analytics` path
+- [ ] Change 5: unticking the LGBTQ+ checkbox saves `lgbtqFriendly: false`; an owner rating saves `ratingSource: 'owner'`
+- [ ] Change 5: first publish writes `publishedAt`; editing and republishing leave it unchanged (no denied save)
 - [ ] Voucher redemption still works end-to-end (`normalizeCode` parity, §6.6 — verified in sync at `src/services/voucherService.ts:42`)

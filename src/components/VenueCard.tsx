@@ -24,6 +24,7 @@ import NineSliceFrame from './NineSliceFrame';
 import {
   cardBorderArtSource,
   cardBorderShadowStyle,
+  DEFAULT_BORDER_KEY,
   gradientPoints,
   type CardBorder,
 } from '../theme/cardBorders';
@@ -31,8 +32,9 @@ import { useCardBorder } from '../services/borderCatalogService';
 import { useDistanceLabel } from '../hooks/useDistanceLabel';
 import { getOpenStatus } from '../utils/openStatus';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-import type { ThemeColors } from '../theme/colors';
+import { darkColors, inkScrim, withAlpha, type ThemeColors } from '../theme/colors';
 import type { VenueWithId } from '../types';
+import type { ReasonChip } from '../deck/types';
 
 interface MediaItem {
   type: 'image' | 'video';
@@ -43,9 +45,11 @@ interface MediaItem {
 const CARD_RADIUS = 24;
 
 /**
- * Border chrome is theme-INDEPENDENT: every treatment's colours come from the
- * registry (they are brand artwork, not semantic tokens), so these styles live
- * outside createStyles and are shared by all three shell variants.
+ * Border chrome is theme-INDEPENDENT: every premium treatment's colours come
+ * from the registry (they are brand artwork, not semantic tokens), so these
+ * styles live outside createStyles and are shared by all three shell variants.
+ * The one theme-driven ring is the `default` hairline, which the card draws in
+ * colors.border (see the borderColor at the call site).
  */
 const shellStyles = StyleSheet.create({
   shell: { flex: 1 },
@@ -56,8 +60,18 @@ const shellStyles = StyleSheet.create({
  * stories-style media stack (all images + the venue video as the final slide,
  * tap left third = back / elsewhere = forward), live Open/Closed badge,
  * name (+ verified check), categories, address, and distance from the user.
+ * An optional Night Engine reason chip sits above the name (never on ads).
  */
-export default function VenueCard({ venue }: { venue: VenueWithId }) {
+export default function VenueCard({
+  venue,
+  chip,
+  onMediaTap,
+}: {
+  venue: VenueWithId;
+  chip?: ReasonChip | null;
+  /** A tap that cycled the photo or video. */
+  onMediaTap?: () => void;
+}) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
 
@@ -80,6 +94,7 @@ export default function VenueCard({ venue }: { venue: VenueWithId }) {
     setMediaIndex(
       isLeftThird ? (safeIndex - 1 + mediaCount) % mediaCount : (safeIndex + 1) % mediaCount
     );
+    onMediaTap?.();
   }
 
   // Both sides can be empty: a venue whose source tags mapped to nothing
@@ -117,22 +132,35 @@ export default function VenueCard({ venue }: { venue: VenueWithId }) {
 
         <LinearGradient
           // Photo scrim stays dark in both themes — overlay text is always white.
-          colors={['transparent', 'rgba(10, 5, 8, 0.62)', 'rgba(10, 5, 8, 0.94)']}
+          colors={['transparent', inkScrim(0.62), inkScrim(0.94)]}
           style={styles.cardGradient}
         >
+          {chip && (
+            <View style={styles.reasonChip} accessible accessibilityLabel={chip.a11yLabel}>
+              <Ionicons
+                name={chip.icon as React.ComponentProps<typeof Ionicons>['name']}
+                size={12}
+                color={darkColors.primary}
+              />
+              <Text style={styles.reasonChipText} numberOfLines={1}>
+                {chip.text}
+              </Text>
+            </View>
+          )}
+
           <View style={styles.nameRow}>
             <Text style={styles.venueName} numberOfLines={2}>
               {venue.name}
             </Text>
             {/* venues/{id}.verified — written by the Creator webapp once an
-                owner clears Paystack KYB. Gold rather than the theme accent:
-                the photo scrim is always dark, so overlay chrome is
-                theme-independent (see the gradient note below). */}
+                owner clears Paystack KYB. The dark palette's amber rather
+                than a theme token: the photo scrim is always dark, so overlay
+                chrome is theme-independent (see the gradient note above). */}
             {venue.verified && (
               <Ionicons
                 name="checkmark-circle"
                 size={19}
-                color="#FFB84D"
+                color={darkColors.primary}
                 style={styles.verifiedBadge}
               />
             )}
@@ -165,7 +193,7 @@ export default function VenueCard({ venue }: { venue: VenueWithId }) {
                 <View
                   style={[
                     styles.statusDot,
-                    { backgroundColor: openStatus.state === 'open' ? colors.like : colors.nope },
+                    { backgroundColor: openStatus.state === 'open' ? darkColors.like : darkColors.nope },
                   ]}
                 />
                 <Text style={styles.statusText}>
@@ -208,7 +236,8 @@ export default function VenueCard({ venue }: { venue: VenueWithId }) {
             // A gradient ring IS the wrapper's padding and frame art draws its
             // own edge, so neither may have a second flat border under it.
             borderWidth: border.gradient || hasArt ? 0 : border.ring.width,
-            borderColor: border.ring.color,
+            // The default hairline follows the theme; premium rings keep their brand colour.
+            borderColor: border.key === DEFAULT_BORDER_KEY ? colors.border : border.ring.color,
           },
         ]}
         onLayout={(e) => setCardWidth(e.nativeEvent.layout.width)}
@@ -452,6 +481,28 @@ const createStyles = (colors: ThemeColors) =>
       paddingTop: 46,
       paddingBottom: 24,
     },
+    // Night Engine reason chip (plan 1e). Photo chrome, so dark-palette colours
+    // in both themes; scripts/check-contrast.js checks its pairs.
+    reasonChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-start',
+      maxWidth: '85%',
+      gap: 5,
+      backgroundColor: inkScrim(0.72),
+      borderColor: 'rgba(255, 255, 255, 0.35)',
+      borderWidth: 1,
+      borderRadius: 999,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      marginBottom: 10,
+    },
+    reasonChipText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '700',
+      flexShrink: 1,
+    },
     nameRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -474,8 +525,8 @@ const createStyles = (colors: ThemeColors) =>
       marginTop: 10,
     },
     chip: {
-      backgroundColor: 'rgba(15, 8, 12, 0.45)',
-      borderColor: colors.primary,
+      backgroundColor: inkScrim(0.45),
+      borderColor: darkColors.primary,
       borderWidth: 1,
       borderRadius: 999,
       paddingHorizontal: 12,
@@ -502,15 +553,15 @@ const createStyles = (colors: ThemeColors) =>
       paddingHorizontal: 11,
       paddingVertical: 5,
     },
-    statusOpen: { backgroundColor: 'rgba(45, 212, 191, 0.18)' },
-    statusClosed: { backgroundColor: 'rgba(248, 113, 113, 0.18)' },
+    statusOpen: { backgroundColor: withAlpha(darkColors.like, 0.18) },
+    statusClosed: { backgroundColor: withAlpha(darkColors.nope, 0.18) },
     statusDot: { width: 7, height: 7, borderRadius: 4 },
     statusText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
     unclaimedChip: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 5,
-      backgroundColor: 'rgba(15, 8, 12, 0.45)',
+      backgroundColor: inkScrim(0.45),
       borderColor: 'rgba(255, 255, 255, 0.35)',
       borderWidth: 1,
       borderStyle: 'dashed',

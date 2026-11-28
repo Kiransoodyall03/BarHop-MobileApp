@@ -30,6 +30,27 @@ export class ItineraryLimitError extends Error {
   }
 }
 
+/** Fired after addStop actually appended a stop (not a no-op, not a limit error). */
+export interface StopAddedEvent {
+  /** The addStop key, i.e. itineraryKeyFor(uid, squadId). */
+  key: string;
+  type: 'solo' | 'squad';
+  venue: VenueWithId;
+  userId: string;
+  /** Epoch ms; the stop's addedAt. */
+  at: number;
+}
+
+const stopAddedListeners = new Set<(event: StopAddedEvent) => void>();
+
+/** Subscribe to successful stop adds; returns the unsubscribe. */
+export function onStopAdded(listener: (event: StopAddedEvent) => void): () => void {
+  stopAddedListeners.add(listener);
+  return () => {
+    stopAddedListeners.delete(listener);
+  };
+}
+
 /** Live itinerary listener (null when no plan exists yet). */
 export function listenToItinerary(
   key: string,
@@ -62,6 +83,7 @@ export async function addStop(
   maxStops: number = Infinity
 ): Promise<void> {
   const ref = doc(db, 'itineraries', key);
+  const addedAt = Timestamp.now();
   const stop: ItineraryStop = {
     venueId: venue.id,
     name: venue.name,
@@ -70,10 +92,10 @@ export async function addStop(
     imageUrl: venue.images?.[0] ?? null,
     coords: resolveVenueCoords(venue),
     addedBy: userId,
-    addedAt: Timestamp.now(),
+    addedAt,
   };
 
-  await runTransaction(db, async (tx) => {
+  const appended = await runTransaction(db, async (tx) => {
     const snapshot = await tx.get(ref);
     if (!snapshot.exists()) {
       if (maxStops < 1) {
@@ -85,15 +107,26 @@ export async function addStop(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      return;
+      return true;
     }
     const stops = (snapshot.data().stops ?? []) as ItineraryStop[];
-    if (stops.some((existing) => existing.venueId === venue.id)) return;
+    if (stops.some((existing) => existing.venueId === venue.id)) return false;
     if (stops.length >= maxStops) {
       throw new ItineraryLimitError(`Free plans hold ${maxStops} stops.`);
     }
     tx.update(ref, { stops: [...stops, stop], updatedAt: serverTimestamp() });
+    return true;
   });
+  if (!appended) return;
+
+  const event: StopAddedEvent = { key, type, venue, userId, at: addedAt.toMillis() };
+  for (const listener of stopAddedListeners) {
+    try {
+      listener(event);
+    } catch (error) {
+      console.warn('[itineraryService] stop-added listener failed:', error);
+    }
+  }
 }
 
 /** Removes a stop transactionally (no-op if the plan or stop is gone). */

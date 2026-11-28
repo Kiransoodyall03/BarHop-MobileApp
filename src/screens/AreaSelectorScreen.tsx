@@ -21,7 +21,7 @@ import {
 } from '../services/districtService';
 import { haversineKm } from '../utils/geo';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-import type { ThemeColors } from '../theme/colors';
+import { withAlpha, type ThemeColors } from '../theme/colors';
 import type { DistrictRef } from '../types';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 
@@ -165,9 +165,9 @@ export default function AreaSelectorScreen({ navigation }: Props) {
                 strokeColor={selected ? colors.primary : colors.borderStrong}
                 fillColor={
                   selected
-                    ? 'rgba(255, 77, 109, 0.28)'
+                    ? withAlpha(colors.primary, 0.28)
                     : isFocused
-                      ? 'rgba(255, 77, 109, 0.14)'
+                      ? withAlpha(colors.primary, 0.14)
                       : 'rgba(120, 120, 140, 0.10)'
                 }
               />

@@ -1,5 +1,6 @@
 import React, {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useState,
@@ -8,7 +9,7 @@ import React, {
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth } from '../firebase/config';
 import { initPurchases, resetPurchasesUser } from '../services/purchasesModule';
-import { subscribeToProfile } from '../services/profileService';
+import { subscribeToProfile, updateProfile } from '../services/profileService';
 import type { ConsumerProfile } from '../types';
 
 interface AuthContextValue {
@@ -21,6 +22,10 @@ interface AuthContextValue {
   profileLoading: boolean;
   // Signed in but hasn't finished the profile wizard yet.
   needsOnboarding: boolean;
+  // Profile done, but the first-run tutorial hasn't been seen yet.
+  needsTutorial: boolean;
+  // Marks the tutorial as seen (finished or skipped) and lets the user through.
+  completeTutorial: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue>({
@@ -29,6 +34,8 @@ const AuthContext = createContext<AuthContextValue>({
   initializing: true,
   profileLoading: false,
   needsOnboarding: false,
+  needsTutorial: false,
+  completeTutorial: () => {},
 });
 
 export function AuthProvider({ children }: PropsWithChildren) {
@@ -36,6 +43,10 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [profile, setProfile] = useState<ConsumerProfile | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [profileLoading, setProfileLoading] = useState(false);
+  // Local escape hatch: the Firestore write below normally flips the gate via
+  // the profile snapshot, but if it's rejected the user must still get in.
+  // Keyed by uid so it can never carry over to another account on this device.
+  const [tutorialDismissedFor, setTutorialDismissedFor] = useState<string | null>(null);
 
   useEffect(
     () =>
@@ -66,10 +77,34 @@ export function AuthProvider({ children }: PropsWithChildren) {
   }, [user]);
 
   const needsOnboarding = !!user && !profileLoading && !profile?.profileCompleted;
+  const needsTutorial =
+    !!user &&
+    !profileLoading &&
+    !!profile?.profileCompleted &&
+    !profile.tutorialCompleted &&
+    tutorialDismissedFor !== user.uid;
+
+  const uid = user?.uid;
+  const completeTutorial = useCallback(() => {
+    if (!uid) return;
+    setTutorialDismissedFor(uid);
+    // Deliberately not awaited — nobody should wait on the network to start.
+    updateProfile(uid, { tutorialCompleted: true }).catch((error) => {
+      console.warn('[AuthContext] could not save tutorialCompleted:', error);
+    });
+  }, [uid]);
 
   return (
     <AuthContext.Provider
-      value={{ user, profile, initializing, profileLoading, needsOnboarding }}
+      value={{
+        user,
+        profile,
+        initializing,
+        profileLoading,
+        needsOnboarding,
+        needsTutorial,
+        completeTutorial,
+      }}
     >
       {children}
     </AuthContext.Provider>

@@ -17,7 +17,8 @@ import AddFriendModal from '../components/AddFriendModal';
 import { useAuth } from '../context/AuthContext';
 import { useFriends } from '../context/FriendsContext';
 import { updateProfile } from '../services/profileService';
-import { clearSharedLikes } from '../services/friendService';
+import { clearSharedLikes, setNameInChips } from '../services/friendService';
+import { markFriendNamingSeen } from '../components/notices/OneTimeNotices';
 import { describeFirebaseError } from '../utils/firebaseErrors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import type { ThemeColors } from '../theme/colors';
@@ -105,6 +106,14 @@ export default function FriendsScreen({ navigation }: Props) {
       // Turning it off retracts what was already shared, rather than just
       // stopping new writes — otherwise past likes stay visible forever.
       if (!next) await clearSharedLikes(user.uid);
+      // Turning it on under the subtitle's naming wording is the
+      // acknowledgement, so chips may name this user. Best effort: unnamed is the safe side.
+      if (next) {
+        void markFriendNamingSeen(user.uid);
+        setNameInChips(user.uid).catch((error) =>
+          console.warn('[FriendsScreen] nameInChips write failed:', error)
+        );
+      }
     } catch (error) {
       console.warn('[FriendsScreen] sharing toggle failed:', error);
       Alert.alert(
@@ -143,8 +152,8 @@ export default function FriendsScreen({ navigation }: Props) {
             <Text style={styles.shareTitle}>Match with friends</Text>
             <Text style={styles.shareSubtitle}>
               {sharingOn
-                ? 'Your solo likes are shared with friends so you can match.'
-                : 'Turn on to compare your solo likes with friends.'}
+                ? 'Friends who also share see places you liked, with your first name.'
+                : 'Turn on to compare your solo likes with friends. Friends who also share will see places you liked, with your first name.'}
             </Text>
           </View>
           <View style={[styles.toggle, sharingOn && styles.toggleOn]}>

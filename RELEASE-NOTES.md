@@ -11,6 +11,65 @@
 > heading it `v1.2.0` and setting `app.json` to match.** EAS handles
 > `versionCode`; the user-facing `version` is not automatic.
 
+## v1.3.0 — "Night Engine" — 2026-11-28
+
+### Squad chat (new)
+
+- Every squad gets a chat: text, and "Send to squad chat" from any venue's details.
+- PRO: every sticker pack, GIFs (when a GIPHY key is configured) and six chat bubble styles. Your squad sees them whether or not they have Pro; free members get a starter sticker pack.
+- Push notifications for new messages arrive once rules deploy B is live.
+
+### Night Engine
+
+The deck learns what you like and reads the night: taste from how you swipe,
+opening hours and the time of night, distance, your squad and friends' likes,
+a "next stop" after a like, and fresh discoveries. The cards still to come
+re-rank after every swipe; the card you see and the one behind it never change.
+PRO: "Tune my deck" with eight vibe modes.
+
+### Privacy
+
+- **Learning from how you swipe.** Swipes, time on a card, detail opens, photo
+  and link taps, and itinerary adds build a taste profile on your phone and in
+  your own Firestore document (`users/{uid}/tasteProfile/current`), readable
+  only by you — not by BarHop's admin tools. A one-time notice tells existing
+  users, with a link to the policy.
+- **You control it.** "Reset my taste" (free once every 60 days, any time for
+  Pro) and "Delete my taste data" (always free) in Profile. Delete wipes both
+  copies and pauses learning; your swipe history stays so cards don't repeat.
+- **Never used for ranking:** date of birth, gender and dietary needs. Dietary
+  stays a filter. Vibe modes describe venue types, never the user.
+- **LGBTQ+ signal, by consent only.** Interest in LGBTQ+ venues is kept apart
+  from the rest of the profile. It syncs to Firestore only after a one-time
+  consent prompt; declining keeps it on the phone and the mode still works.
+  "Stop syncing LGBTQ+ signal" removes the synced copy. It never goes to crash
+  reports, logs or swipe records.
+- **Friends named in chips only with consent.** A chip like "Thandi + 2 friends
+  liked this" names only friends who share their likes and acknowledged the
+  naming notice.
+- **Squad activity never feeds personal taste.** Which cards you judged in a
+  squad is kept in an owner-only list for 30 days.
+- **Popularity is anonymous.** A server job publishes banded scores (5–100) per
+  venue, only once at least 5 distinct people (configurable, never fewer than
+  3) liked it in a night. Counts are
+  keyed by a nightly-rotated hash, never a user id, and deleted 48–72 hours after the night starts.
+  Accounts younger than 7 days don't count.
+- **Retention.** Left swipes: 18 months. Likes and venues passed 3 times: until
+  account deletion (so they never return). Taste profile: 12 months after its
+  last update. Squad "seen" lists: 30 days. Popularity state: 48–72 hours after the night starts.
+- **Squad security.** Squad documents (including live member locations) are
+  locked down in two rules deploys: members can only edit their own entries,
+  and after deploy B only members can read a squad. Joining goes through a
+  PIN lookup that can't be listed.
+- **Account deletion** can be requested through a web form (Play
+  requirement) until in-app deletion ships.
+
+### Deploy notes
+
+Server and rules changes deploy from the Creator webapp repo in a fixed order
+(rules deploy A, Admin back-fills, app release, webapp, popularity function,
+enrichment canary, rules deploy B). See DEPLOYMENT-READINESS.md Part 6.
+
 ## v1.1.0 — "The I Finally Have Friends Update" — 2026-08-02
 
 The app stops being single-player. Add friends by code and match on the places

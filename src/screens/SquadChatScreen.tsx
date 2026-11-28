@@ -1,0 +1,347 @@
+import React, { useEffect, useState } from 'react';
+import {
+  FlatList,
+  Keyboard,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Image } from 'expo-image';
+import { useAuth } from '../context/AuthContext';
+import { useSquad } from '../context/SquadContext';
+import {
+  listenToMessages,
+  MAX_MESSAGE_LENGTH,
+  sendMessage,
+  syncSquadPushToken,
+  type MessageExtras,
+} from '../services/chatService';
+import ChatTray from '../components/ChatTray';
+import ProUpsellModal from '../components/ProUpsellModal';
+import { useConsumerSubscription } from '../hooks/useConsumerSubscription';
+import { findSticker } from '../chat/stickers';
+import { BUBBLE_STYLES, DEFAULT_BUBBLE, bubbleColors } from '../chat/bubbles';
+import type { Gif } from '../chat/giphy';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
+import { inkScrim, type ThemeColors } from '../theme/colors';
+import type { RootStackParamList } from '../navigation/AppNavigator';
+import type { SquadMessage } from '../types';
+
+type Props = NativeStackScreenProps<RootStackParamList, 'SquadChat'>;
+
+const BUBBLE_KEY = 'barhop.chatBubble';
+const GIF_WIDTH = 200;
+
+export default function SquadChatScreen({ navigation, route }: Props) {
+  const { squadId } = route.params;
+  const { user, profile } = useAuth();
+  const { mySquads } = useSquad();
+  const squad = mySquads.find((s) => s.id === squadId) ?? null;
+  const { colors, mode } = useTheme();
+  const { chatGifs, chatAllStickers, chatBubbles, upgradeCtaLabel } = useConsumerSubscription();
+  const styles = useThemedStyles(createStyles);
+  const insets = useSafeAreaInsets();
+
+  const [messages, setMessages] = useState<SquadMessage[]>([]);
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [trayOpen, setTrayOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [bubble, setBubble] = useState(DEFAULT_BUBBLE);
+  const [upsell, setUpsell] = useState<{ title: string; message: string } | null>(null);
+
+  useEffect(() => listenToMessages(squadId, setMessages), [squadId]);
+
+  useEffect(() => {
+    AsyncStorage.getItem(BUBBLE_KEY)
+      .then((v) => v && setBubble(v))
+      .catch(() => {});
+  }, []);
+
+  const chooseBubble = (id: string) => {
+    setBubble(id);
+    setPickerOpen(false);
+    AsyncStorage.setItem(BUBBLE_KEY, id).catch(() => {});
+  };
+
+  // Register this device so squad-mates' messages can reach it.
+  useEffect(() => {
+    if (squad && user) {
+      syncSquadPushToken(squadId, squad, user.uid, profile?.expoPushToken).catch(() => {});
+    }
+  }, [squadId, squad, user, profile?.expoPushToken]);
+
+  const myName = (user && squad?.memberNames[user.uid]) || 'Me';
+
+  // A lapsed Pro keeps their saved pick locally but sends plain bubbles, or rules would reject.
+  const sendBubble = chatBubbles && BUBBLE_STYLES[bubble] ? bubble : undefined;
+
+  const handleSend = () => {
+    if (!squad || !user || !draft.trim()) return;
+    const text = draft;
+    setDraft('');
+    setError(null);
+    sendMessage(squadId, squad, user.uid, myName, text, undefined, { bubble: sendBubble }).catch(() => {
+      setDraft(text);
+      setError("Couldn't send. Check your connection and try again.");
+    });
+  };
+
+  const sendExtra = (extras: MessageExtras) => {
+    if (!squad || !user) return;
+    setError(null);
+    setTrayOpen(false);
+    sendMessage(squadId, squad, user.uid, myName, '', undefined, extras).catch(() =>
+      setError("Couldn't send. Check your connection and try again.")
+    );
+  };
+
+  const showLocked = (what: 'stickers' | 'gifs' | 'bubbles') =>
+    setUpsell({
+      title: what === 'gifs' ? 'GIFs are Pro' : what === 'bubbles' ? 'Bubble styles are Pro' : 'That pack is Pro',
+      message: 'BarHop Pro unlocks GIFs, every sticker pack and custom chat bubbles. Your squad sees them free.',
+    });
+
+  const renderItem = ({ item }: { item: SquadMessage }) => {
+    const mine = item.senderId === user?.uid;
+    const custom = bubbleColors(item.bubble, mode);
+    const colorStyle = [mine && styles.textMine, custom && { color: custom.text }];
+    let body: React.ReactNode;
+    if (item.kind === 'gif' && item.gifUrl) {
+      // Clamped: gifW/gifH come from the message, not from GIPHY.
+      const ratio =
+        item.gifW && item.gifH && item.gifW > 0 && item.gifH > 0
+          ? Math.min(Math.max(item.gifH / item.gifW, 0.25), 3)
+          : 1;
+      body = (
+        <Image
+          source={item.gifUrl}
+          style={[styles.gif, { width: GIF_WIDTH, height: GIF_WIDTH * ratio }]}
+          contentFit="cover"
+          accessibilityLabel="GIF"
+        />
+      );
+    } else if (item.kind === 'sticker') {
+      const sticker = findSticker(item.sticker);
+      body = (
+        <View style={styles.stickerMsg}>
+          <Text style={styles.stickerGlyph}>{sticker?.glyph ?? '❔'}</Text>
+          {sticker?.label ? <Text style={styles.stickerCaption}>{sticker.label}</Text> : null}
+        </View>
+      );
+    } else {
+      body = (
+        <View
+          style={[
+            styles.bubble,
+            mine ? styles.bubbleMine : styles.bubbleTheirs,
+            custom && { backgroundColor: custom.bg, borderWidth: 0 },
+          ]}
+        >
+          {item.venueName ? (
+            <Text style={[styles.venue, ...colorStyle]}>📍 {item.venueName}</Text>
+          ) : null}
+          {item.text ? <Text style={[styles.text, ...colorStyle]}>{item.text}</Text> : null}
+        </View>
+      );
+    }
+    return (
+      <View style={[styles.row, mine && styles.rowMine]}>
+        {!mine && <Text style={styles.sender}>{item.senderName}</Text>}
+        {body}
+      </View>
+    );
+  };
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+        <Pressable onPress={() => navigation.goBack()} hitSlop={12} accessibilityLabel="Back">
+          <Ionicons name="chevron-back" size={26} color={colors.text} />
+        </Pressable>
+        <Text style={styles.title}>Squad {squad?.pin ?? ''}</Text>
+        <Pressable
+          onPress={() => (chatBubbles ? setPickerOpen(true) : showLocked('bubbles'))}
+          hitSlop={12}
+          accessibilityLabel="Bubble style"
+        >
+          <Ionicons name="color-palette-outline" size={24} color={colors.text} />
+        </Pressable>
+      </View>
+
+      {!squad ? (
+        <Text style={styles.empty}>This squad has ended.</Text>
+      ) : (
+        <FlatList
+          inverted
+          data={messages}
+          keyExtractor={(m) => m.id}
+          renderItem={renderItem}
+          contentContainerStyle={styles.list}
+          ListEmptyComponent={
+            <Text style={[styles.empty, styles.flip]}>Say hi and plan the night here.</Text>
+          }
+        />
+      )}
+
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {squad && trayOpen && (
+        <ChatTray
+          canAllStickers={chatAllStickers}
+          canGifs={chatGifs}
+          onSticker={(ref) => sendExtra({ kind: 'sticker', sticker: ref })}
+          onGif={(g: Gif) => sendExtra({ kind: 'gif', gifUrl: g.url, gifW: g.width, gifH: g.height })}
+          onLocked={showLocked}
+        />
+      )}
+      {squad && (
+        <View style={[styles.inputBar, { paddingBottom: insets.bottom + 8 }]}>
+          <Pressable
+            onPress={() => {
+              // Tray and keyboard together leave no room for the list on small phones.
+              Keyboard.dismiss();
+              setTrayOpen((o) => !o);
+            }}
+            style={styles.trayButton}
+            accessibilityLabel={trayOpen ? 'Close stickers and GIFs' : 'Stickers and GIFs'}
+          >
+            <Ionicons name={trayOpen ? 'close' : 'happy-outline'} size={24} color={colors.textMuted} />
+          </Pressable>
+          <TextInput
+            style={styles.input}
+            value={draft}
+            onChangeText={setDraft}
+            onFocus={() => setTrayOpen(false)}
+            placeholder="Message your squad"
+            placeholderTextColor={colors.textFaint}
+            maxLength={MAX_MESSAGE_LENGTH}
+            multiline
+          />
+          <Pressable
+            onPress={handleSend}
+            disabled={!draft.trim()}
+            style={({ pressed }) => [styles.send, (pressed || !draft.trim()) && styles.dim]}
+            accessibilityLabel="Send"
+          >
+            <Ionicons name="send" size={18} color={colors.onPrimary} />
+          </Pressable>
+        </View>
+      )}
+
+      <Modal visible={pickerOpen} transparent animationType="fade" onRequestClose={() => setPickerOpen(false)}>
+        <Pressable style={styles.scrim} onPress={() => setPickerOpen(false)}>
+          <View style={styles.picker}>
+            <Text style={styles.pickerTitle}>Bubble style</Text>
+            {[DEFAULT_BUBBLE, ...Object.keys(BUBBLE_STYLES)].map((id) => {
+              const c = bubbleColors(id, mode);
+              return (
+                <Pressable
+                  key={id}
+                  onPress={() => chooseBubble(id)}
+                  style={styles.pickerRow}
+                  accessibilityState={{ selected: bubble === id }}
+                >
+                  <View style={[styles.bubble, styles.bubbleMine, c && { backgroundColor: c.bg }]}>
+                    <Text style={[styles.text, styles.textMine, c && { color: c.text }]}>
+                      {BUBBLE_STYLES[id]?.name ?? 'Default'}
+                    </Text>
+                  </View>
+                  {bubble === id && <Ionicons name="checkmark" size={20} color={colors.primary} />}
+                </Pressable>
+              );
+            })}
+          </View>
+        </Pressable>
+      </Modal>
+
+      <ProUpsellModal
+        visible={!!upsell}
+        title={upsell?.title}
+        message={upsell?.message}
+        ctaLabel={upgradeCtaLabel}
+        source="squad-chat"
+        onClose={() => setUpsell(null)}
+      />
+    </KeyboardAvoidingView>
+  );
+}
+
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.background },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 16,
+      paddingBottom: 10,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    title: { color: colors.text, fontSize: 17, fontWeight: '700' },
+    list: { padding: 16, gap: 8, flexGrow: 1 },
+    row: { alignItems: 'flex-start', maxWidth: '80%' },
+    rowMine: { alignSelf: 'flex-end', alignItems: 'flex-end' },
+    sender: { color: colors.textMuted, fontSize: 12, marginBottom: 2, marginLeft: 4 },
+    bubble: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 9 },
+    bubbleMine: { backgroundColor: colors.primary },
+    bubbleTheirs: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+    text: { color: colors.text, fontSize: 15 },
+    textMine: { color: colors.onPrimary },
+    venue: { color: colors.text, fontSize: 15, fontWeight: '700' },
+    empty: { color: colors.textMuted, textAlign: 'center', marginTop: 40 },
+    flip: { transform: [{ scaleY: -1 }] },
+    error: { color: colors.danger, textAlign: 'center', paddingHorizontal: 16 },
+    inputBar: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: 8,
+      paddingHorizontal: 12,
+      paddingTop: 8,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+    },
+    input: {
+      flex: 1,
+      maxHeight: 120,
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+      borderWidth: 1,
+      borderRadius: 20,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      color: colors.text,
+      fontSize: 15,
+    },
+    send: {
+      backgroundColor: colors.primary,
+      width: 42,
+      height: 42,
+      borderRadius: 21,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    dim: { opacity: 0.5 },
+    trayButton: { height: 42, justifyContent: 'center' },
+    gif: { borderRadius: 14, backgroundColor: colors.surfaceLight },
+    stickerMsg: { alignItems: 'center' },
+    stickerGlyph: { fontSize: 64 },
+    stickerCaption: { color: colors.textMuted, fontSize: 13, fontWeight: '700' },
+    scrim: { flex: 1, backgroundColor: inkScrim(0.5), justifyContent: 'center', padding: 24 },
+    picker: { backgroundColor: colors.surface, borderRadius: 16, padding: 16, gap: 8 },
+    pickerTitle: { color: colors.text, fontSize: 17, fontWeight: '700', marginBottom: 4 },
+    pickerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  });
+}

@@ -5,7 +5,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-import type { ThemeColors } from '../theme/colors';
+import { inkScrim, type ThemeColors } from '../theme/colors';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 
 interface ProUpsellModalProps {
@@ -83,7 +83,7 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     scrim: {
       flex: 1,
-      backgroundColor: 'rgba(10, 5, 8, 0.8)',
+      backgroundColor: inkScrim(0.8),
       alignItems: 'center',
       justifyContent: 'center',
       paddingHorizontal: 32,

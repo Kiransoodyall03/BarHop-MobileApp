@@ -84,3 +84,72 @@ export function getOpenStatus(
   if (nowMinutes >= open) return { state: 'open', detail: `until ${today.close}` };
   return { state: 'closed', detail: `opens ${today.open}` };
 }
+
+export interface OpenWindow {
+  state: 'open' | 'closed' | 'unknown';
+  minutesToClose: number | null;
+  minutesToOpen: number | null;
+  /** Close time in minutes after the noon of the day the window opened (02:00 overnight = 840). */
+  closesAtMin: number | null;
+}
+
+const UNKNOWN_WINDOW: OpenWindow = {
+  state: 'unknown',
+  minutesToClose: null,
+  minutesToOpen: null,
+  closesAtMin: null,
+};
+
+// SAST is UTC+2 with no DST. Ranking reads the clock from epoch ms in SAST,
+// never the device zone, so the Node harness and the phone agree.
+const SAST_OFFSET_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * getOpenStatus as numbers, for the Night Engine. Same overnight rule (a close at
+ * or before the open spills past midnight; equal times read as round-the-clock),
+ * and blank or malformed times read as 'unknown'.
+ */
+export function getOpenWindow(
+  hours: OperatingHours | null | undefined,
+  now: number
+): OpenWindow {
+  if (!hours) return UNKNOWN_WINDOW;
+  const sast = new Date(now + SAST_OFFSET_MS);
+  const dayIndex = sast.getUTCDay();
+  const nowMinutes = sast.getUTCHours() * 60 + sast.getUTCMinutes();
+
+  const yesterday = hours[DAY_KEYS[(dayIndex + 6) % 7]];
+  if (yesterday && !yesterday.closed) {
+    const open = toMinutes(yesterday.open);
+    const close = toMinutes(yesterday.close);
+    if (open !== null && close !== null && close <= open && nowMinutes < close) {
+      return {
+        state: 'open',
+        minutesToClose: close - nowMinutes,
+        minutesToOpen: null,
+        closesAtMin: close + 720,
+      };
+    }
+  }
+
+  const today = hours[DAY_KEYS[dayIndex]];
+  if (!today) return UNKNOWN_WINDOW;
+  if (today.closed) {
+    return { state: 'closed', minutesToClose: null, minutesToOpen: null, closesAtMin: null };
+  }
+  const open = toMinutes(today.open);
+  const close = toMinutes(today.close);
+  if (open === null || close === null) return UNKNOWN_WINDOW;
+
+  const closeAbs = close > open ? close : close + 1440;
+  const closesAtMin = closeAbs - 720;
+  if (nowMinutes >= open && nowMinutes < closeAbs) {
+    return { state: 'open', minutesToClose: closeAbs - nowMinutes, minutesToOpen: null, closesAtMin };
+  }
+  return {
+    state: 'closed',
+    minutesToClose: null,
+    minutesToOpen: nowMinutes < open ? open - nowMinutes : null,
+    closesAtMin,
+  };
+}

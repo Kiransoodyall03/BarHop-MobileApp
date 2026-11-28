@@ -1,0 +1,129 @@
+{
+  "//": [
+    "Composite indexes the CONSUMER MOBILE APP needs. Deploy from the Creator",
+    "webapp repo (firebase deploy --only firestore:indexes) or create them by",
+    "hand in the console. Like a rules deploy, an index deploy REPLACES the set,",
+    "so this file must also carry the webapp's own indexes before deploying it.",
+    "",
+    "Already live at time of writing: venues (ownerId asc, createdAt desc) — the",
+    "Creator dashboard's own venue list. It is reproduced below so deploying",
+    "this file does not delete it.",
+    "",
+    "Queries that need NO composite index, for the record: friendships",
+    "(users array-contains) and venues (published ==) are single-field, which",
+    "Firestore indexes automatically.",
+    "",
+    "fieldOverrides (Night Engine, rules deploy A): a field override REPLACES",
+    "that field's automatic single-field indexes, so each one lists every scope",
+    "it still needs. swipedVenues.updatedAt/swipedAt gain a COLLECTION_GROUP",
+    "ascending index for publishVenuePopularity's cursor queries. expiresAt is",
+    "a TTL field (deleted by Firestore, up to ~24 h after the time passes) with",
+    "no indexes. The large maps are exempt from indexing: they are never",
+    "queried, and indexing every map key costs writes and index storage.",
+    "Wait for every index to show READY before running the admin scripts."
+  ],
+  "indexes": [
+    {
+      "//": "Creator webapp: the owner's own venue list. Pre-existing — kept so this deploy does not drop it.",
+      "collectionGroup": "venues",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "ownerId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "//": "REQUIRED. activeSquadsQuery() in squadService backs both countActiveSquads and listenToMySquads. array-contains combined with another filter is not served by single-field indexes. Without this the squad switcher fails with failed-precondition and SquadContext falls back to the single-squad listener.",
+      "collectionGroup": "squads",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "members", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "isActive", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "//": "PROBABLY OPTIONAL — joinSquad()'s PIN lookup. Two equality filters, which Firestore can serve by merging single-field indexes, so this may be redundant. Included because it is cheap and a failed join is a bad first impression. Drop it if the console reports it unused.",
+      "collectionGroup": "squads",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "pin", "order": "ASCENDING" },
+        { "fieldPath": "isActive", "order": "ASCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": [
+    {
+      "//": "publishVenuePopularity: collection-group cursor on the latest verdict (swipedAt is the v1 fallback, below). Both collection-scope orders are kept so per-user queries keep working.",
+      "collectionGroup": "swipedVenues",
+      "fieldPath": "updatedAt",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION" },
+        { "order": "DESCENDING", "queryScope": "COLLECTION" },
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+      ]
+    },
+    {
+      "collectionGroup": "swipedVenues",
+      "fieldPath": "swipedAt",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION" },
+        { "order": "DESCENDING", "queryScope": "COLLECTION" },
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+      ]
+    },
+    {
+      "//": "TTL: left-swipe records with passCount < 3 only (now + 18 months). Right-swipe and 3-pass records carry no expiresAt, so they never expire.",
+      "collectionGroup": "swipedVenues",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "//": "TTL: updatedAt + 12 months. The delete-state doc carries no expiresAt.",
+      "collectionGroup": "tasteProfile",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "tasteProfile",
+      "fieldPath": "profile",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "tasteProfile",
+      "fieldPath": "lgbtq",
+      "indexes": []
+    },
+    {
+      "//": "TTL: + 30 days from the last write.",
+      "collectionGroup": "squadSeen",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "squadSeen",
+      "fieldPath": "venueIds",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "venuePopularity",
+      "fieldPath": "scores",
+      "indexes": []
+    },
+    {
+      "//": "TTL: night docs and count shards expire 48 h after their night starts. The meta doc (lease, cursors) has no expiresAt.",
+      "collectionGroup": "popularityState",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "//": "The nightly counts: venue key -> HMAC-keyed swiper list.",
+      "collectionGroup": "popularityState",
+      "fieldPath": "venues",
+      "indexes": []
+    }
+  ]
+}

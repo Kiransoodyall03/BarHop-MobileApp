@@ -1,0 +1,287 @@
+// check-rules.js — real-query checks of the Night Engine Firestore rules.
+//
+// Uses this repo's installed Firebase JS SDK (the same client the app ships)
+// against the LOCAL Firestore + Auth emulators, because the Rules Playground
+// can't test filtered list queries (activeSquadsQuery) or batched creates
+// (squad + squadPins with getAfter). Nothing here touches a real project:
+// the project id is a `demo-` id, which the emulators never forward.
+//
+//    # terminal 1 (any folder; needs firebase-tools and Java):
+//    firebase emulators:start --only firestore,auth --project demo-barhop
+//    # terminal 2, from the mobile repo root:
+//    node scripts/admin/check-rules.js            # loads firestore.rules (deploy A)
+//    node scripts/admin/check-rules.js b          # loads firestore.rules.deploy-b
+//
+// The script uploads the chosen rules file to the emulator itself, clears the
+// emulator's data, signs up three throwaway emulator users and runs the flows.
+// Exit code 1 if any expectation fails.
+
+const fs = require('fs');
+const path = require('path');
+const { initializeApp } = require('firebase/app');
+const { getAuth, connectAuthEmulator, createUserWithEmailAndPassword } = require('firebase/auth');
+const {
+  getFirestore,
+  connectFirestoreEmulator,
+  doc,
+  collection,
+  getDoc,
+  getDocs,
+  setDoc,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  writeBatch,
+  query,
+  where,
+  arrayUnion,
+  arrayRemove,
+  deleteField,
+  serverTimestamp,
+} = require('firebase/firestore');
+
+const PROJECT_ID = 'demo-barhop';
+const FIRESTORE = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
+const AUTH = process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099';
+const DEPLOY = (process.argv[2] || 'a').toLowerCase();
+const RULES_FILE = path.join(
+  __dirname,
+  '..',
+  '..',
+  DEPLOY === 'b' ? 'firestore.rules.deploy-b' : 'firestore.rules'
+);
+
+let failures = 0;
+
+async function expect(label, shouldAllow, run) {
+  let allowed = true;
+  let detail = '';
+  try {
+    await run();
+  } catch (err) {
+    allowed = false;
+    detail = err.code || err.message;
+    if (err.code && err.code !== 'permission-denied') detail = `unexpected ${err.code}: ${err.message}`;
+  }
+  const ok = allowed === shouldAllow;
+  if (!ok) failures += 1;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${shouldAllow ? 'allow' : 'deny '}  ${label}${ok ? '' : `  (${detail || 'allowed'})`}`);
+}
+
+async function emulatorRequest(method, urlPath, body) {
+  const res = await fetch(`http://${FIRESTORE}${urlPath}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw new Error(`${method} ${urlPath}: ${res.status} ${await res.text()}`);
+}
+
+/** One signed-in client per user, each with its own app instance. */
+async function signedInClient(name) {
+  const app = initializeApp({ projectId: PROJECT_ID, apiKey: 'demo-key' }, name);
+  const auth = getAuth(app);
+  connectAuthEmulator(auth, `http://${AUTH}`, { disableWarnings: true });
+  const db = getFirestore(app);
+  const [host, port] = FIRESTORE.split(':');
+  connectFirestoreEmulator(db, host, Number(port));
+  const cred = await createUserWithEmailAndPassword(
+    auth,
+    `${name}-${Date.now()}@example.test`,
+    `pw-${Math.random().toString(36).slice(2)}`
+  );
+  return { db, uid: cred.user.uid };
+}
+
+const squadDoc = (uid, pin) => ({
+  pin,
+  hostId: uid,
+  members: [uid],
+  memberNames: { [uid]: 'Host' },
+  isActive: true,
+  likes: {},
+  tier: 'free',
+  deckDistrictIds: ['d1'],
+  createdAt: serverTimestamp(),
+});
+
+async function main() {
+  console.log(`Rules: ${path.basename(RULES_FILE)} (deploy ${DEPLOY.toUpperCase()})\n`);
+  await emulatorRequest('PUT', `/emulator/v1/projects/${PROJECT_ID}:securityRules`, {
+    rules: { files: [{ name: 'firestore.rules', content: fs.readFileSync(RULES_FILE, 'utf8') }] },
+  });
+  await emulatorRequest('DELETE', `/emulator/v1/projects/${PROJECT_ID}/databases/(default)/documents`);
+
+  const host = await signedInClient('host');
+  const joiner = await signedInClient('joiner');
+  const stranger = await signedInClient('stranger');
+  const B = DEPLOY === 'b';
+
+  // ── New-build create: squad + PIN doc in one batch (getAfter) ─────────────
+  const squadRef = doc(collection(host.db, 'squads'));
+  const pin = 'ABC234';
+  await expect('host batches squad + squadPins create', true, async () => {
+    const batch = writeBatch(host.db);
+    batch.set(squadRef, squadDoc(host.uid, pin));
+    batch.set(doc(host.db, 'squadPins', pin), { squadId: squadRef.id, hostId: host.uid, createdAt: serverTimestamp() });
+    await batch.commit();
+  });
+  await expect('PIN clash: second create of the same pin doc', false, () =>
+    setDoc(doc(stranger.db, 'squadPins', pin), { squadId: squadRef.id, hostId: stranger.uid })
+  );
+  await expect('pin doc for a squad you do not host', false, () =>
+    setDoc(doc(stranger.db, 'squadPins', 'ZZZ999'), { squadId: squadRef.id, hostId: stranger.uid })
+  );
+  await expect('pin doc with an extra key', false, () =>
+    setDoc(doc(host.db, 'squadPins', 'YYY888'), { squadId: squadRef.id, hostId: host.uid, x: 1 })
+  );
+  await expect('list squadPins', false, () => getDocs(collection(stranger.db, 'squadPins')));
+
+  // ── Legacy (1.2.0) create ─────────────────────────────────────────────────
+  await expect('legacy addDoc create, members == [me]', true, () =>
+    addDoc(collection(stranger.db, 'squads'), squadDoc(stranger.uid, 'LEG234'))
+  );
+  await expect('create with someone else in members', false, () =>
+    addDoc(collection(stranger.db, 'squads'), { ...squadDoc(stranger.uid, 'LEG235'), members: [stranger.uid, joiner.uid] })
+  );
+
+  // ── Join by PIN doc, then member writes ───────────────────────────────────
+  await expect('joiner gets squadPins/{pin}', true, () => getDoc(doc(joiner.db, 'squadPins', pin)));
+  await expect('joiner self-joins with updateDoc', true, () =>
+    updateDoc(doc(joiner.db, 'squads', squadRef.id), {
+      members: arrayUnion(joiner.uid),
+      [`memberNames.${joiner.uid}`]: 'Joiner',
+      deckDistrictIds: arrayUnion('d2'),
+    })
+  );
+  await expect('member writes own memberLocations key', true, () =>
+    updateDoc(doc(joiner.db, 'squads', squadRef.id), { [`memberLocations.${joiner.uid}`]: { latitude: 1, longitude: 2 } })
+  );
+  await expect("member writes another member's memberLocations key", false, () =>
+    updateDoc(doc(joiner.db, 'squads', squadRef.id), { [`memberLocations.${host.uid}`]: { latitude: 1, longitude: 2 } })
+  );
+  await expect('non-host changes the pin', false, () =>
+    updateDoc(doc(joiner.db, 'squads', squadRef.id), { pin: 'QQQ777' })
+  );
+  await expect('member right-swipe (likes arrayUnion)', true, () =>
+    updateDoc(doc(joiner.db, 'squads', squadRef.id), { 'likes.v1': arrayUnion(joiner.uid) })
+  );
+
+  // ── Reads ─────────────────────────────────────────────────────────────────
+  await expect('member runs activeSquadsQuery (array-contains + isActive)', true, () =>
+    getDocs(query(collection(joiner.db, 'squads'), where('members', 'array-contains', joiner.uid), where('isActive', '==', true)))
+  );
+  await expect('non-member reads the squad doc', !B, () => getDoc(doc(stranger.db, 'squads', squadRef.id)));
+  await expect('legacy PIN query (pin == / isActive ==)', !B, () =>
+    getDocs(query(collection(stranger.db, 'squads'), where('pin', '==', pin), where('isActive', '==', true)))
+  );
+  await expect('non-member writes likes (not a join)', !B, () =>
+    updateDoc(doc(stranger.db, 'squads', squadRef.id), { 'likes.v2': arrayUnion(stranger.uid) })
+  );
+  if (B) {
+    await expect('non-member joins and also edits filters', false, () =>
+      updateDoc(doc(stranger.db, 'squads', squadRef.id), { members: arrayUnion(stranger.uid), filters: {} })
+    );
+  }
+
+  // ── Squad chat ────────────────────────────────────────────────────────────
+  // Host is made Pro through the owner REST path (consumerTier is server-written only).
+  await emulatorRequest(
+    'PATCH',
+    `/v1/projects/${PROJECT_ID}/databases/(default)/documents/users/${host.uid}?updateMask.fieldPaths=consumerTier`,
+    { fields: { consumerTier: { stringValue: 'pro' } } }
+  );
+  const msgs = (db) => collection(db, 'squads', squadRef.id, 'messages');
+  const msg = (uid, extra = {}) => ({ senderId: uid, senderName: 'X', text: 'hi', createdAt: serverTimestamp(), ...extra });
+  const gif = { kind: 'gif', text: '', gifUrl: 'https://media1.giphy.com/media/abc/200.gif', gifW: 200, gifH: 150 };
+  await expect('member sends a text message', true, () => addDoc(msgs(joiner.db), msg(joiner.uid)));
+  await expect('member reads messages', true, () => getDocs(msgs(joiner.db)));
+  await expect('non-member reads messages', false, () => getDocs(msgs(stranger.db)));
+  await expect('non-member sends a message', false, () => addDoc(msgs(stranger.db), msg(stranger.uid)));
+  await expect('member spoofs senderId', false, () => addDoc(msgs(joiner.db), msg(host.uid)));
+  await expect('free member sends a starter sticker', true, () =>
+    addDoc(msgs(joiner.db), msg(joiner.uid, { kind: 'sticker', text: '', sticker: 'starter/cheers' }))
+  );
+  await expect('free member sends a Pro sticker', false, () =>
+    addDoc(msgs(joiner.db), msg(joiner.uid, { kind: 'sticker', text: '', sticker: 'sa-slang/lekker' }))
+  );
+  await expect('free member sends a GIF', false, () => addDoc(msgs(joiner.db), msg(joiner.uid, gif)));
+  await expect('free member sends a bubble style', false, () => addDoc(msgs(joiner.db), msg(joiner.uid, { bubble: 'gold' })));
+  await expect('Pro member sends a GIF', true, () => addDoc(msgs(host.db), msg(host.uid, gif)));
+  await expect('Pro member sends a non-GIPHY gifUrl', false, () =>
+    addDoc(msgs(host.db), msg(host.uid, { ...gif, gifUrl: 'https://media.giphy.com.evil.test/x.gif' }))
+  );
+  await expect('venueName over 120 chars', false, () =>
+    addDoc(msgs(joiner.db), msg(joiner.uid, { venueId: 'v1', venueName: 'x'.repeat(121) }))
+  );
+  await expect('member writes own memberPushTokens key', B, () =>
+    updateDoc(doc(joiner.db, 'squads', squadRef.id), { [`memberPushTokens.${joiner.uid}`]: 'ExponentPushToken[t]' })
+  );
+  await expect("member writes another member's memberPushTokens key", false, () =>
+    updateDoc(doc(joiner.db, 'squads', squadRef.id), { [`memberPushTokens.${host.uid}`]: 'ExponentPushToken[t]' })
+  );
+
+  // ── Host removes one member, then ends the squad ──────────────────────────
+  await expect('host removes one member with their keys', true, () =>
+    updateDoc(doc(host.db, 'squads', squadRef.id), {
+      members: arrayRemove(joiner.uid),
+      [`memberNames.${joiner.uid}`]: deleteField(),
+      [`memberLocations.${joiner.uid}`]: deleteField(),
+    })
+  );
+  await expect('host ends squad, dropping memberLocations whole', true, () =>
+    updateDoc(doc(host.db, 'squads', squadRef.id), { isActive: false, memberLocations: deleteField() })
+  );
+  await expect('join an ended squad', false, () =>
+    updateDoc(doc(stranger.db, 'squads', squadRef.id), {
+      members: arrayUnion(stranger.uid),
+      [`memberNames.${stranger.uid}`]: 'Late',
+    })
+  );
+  await expect('stranger deletes the pin doc', false, () => deleteDoc(doc(stranger.db, 'squadPins', pin)));
+  await expect('host deletes the pin doc', true, () => deleteDoc(doc(host.db, 'squadPins', pin)));
+
+  // ── Owner-only Night Engine docs ──────────────────────────────────────────
+  const taste = (db, uid) => doc(db, 'users', uid, 'tasteProfile', 'current');
+  await expect('owner writes tasteProfile', true, () =>
+    setDoc(taste(host.db, host.uid), { profile: null, learning: true, updatedAt: serverTimestamp() })
+  );
+  await expect('owner reads tasteProfile', true, () => getDoc(taste(host.db, host.uid)));
+  await expect("other user reads someone's tasteProfile", false, () => getDoc(taste(stranger.db, host.uid)));
+  await expect("other user writes someone's tasteProfile", false, () =>
+    setDoc(taste(stranger.db, host.uid), { learning: false })
+  );
+
+  const seen = (db, uid) => doc(db, 'users', uid, 'squadSeen', squadRef.id);
+  await expect('owner writes squadSeen', true, () =>
+    setDoc(seen(host.db, host.uid), { venueIds: ['v1'], updatedAt: serverTimestamp() })
+  );
+  await expect("other user reads someone's squadSeen", false, () => getDoc(seen(stranger.db, host.uid)));
+  await expect('squadSeen over 3 000 ids', false, () =>
+    setDoc(seen(host.db, host.uid), { venueIds: Array.from({ length: 3001 }, (_, i) => `v${i}`) })
+  );
+
+  // ── Server-written docs ───────────────────────────────────────────────────
+  await expect('signed-in user reads deckConfig/current', true, () => getDoc(doc(stranger.db, 'deckConfig', 'current')));
+  await expect('client writes deckConfig', false, () => setDoc(doc(stranger.db, 'deckConfig', 'current'), { enabled: false }));
+  await expect('signed-in user reads venuePopularity/current', true, () =>
+    getDoc(doc(stranger.db, 'venuePopularity', 'current'))
+  );
+  await expect('client writes venuePopularity', false, () =>
+    setDoc(doc(stranger.db, 'venuePopularity', 'current'), { scores: {} })
+  );
+  await expect('client reads popularityState', false, () => getDoc(doc(stranger.db, 'popularityState', 'meta')));
+
+  // ── venues.publishedAt lock ───────────────────────────────────────────────
+  await expect('venue create carrying publishedAt', false, () =>
+    setDoc(doc(host.db, 'venues', 'x1'), { ownerId: host.uid, published: false, publishedAt: serverTimestamp() })
+  );
+
+  console.log(`\n${failures ? `${failures} FAILED` : 'All rule checks passed'}`);
+  process.exit(failures ? 1 : 0);
+}
+
+main().catch((err) => {
+  console.error('check-rules failed to run:', err);
+  process.exit(1);
+});

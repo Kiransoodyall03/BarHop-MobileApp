@@ -18,12 +18,18 @@ import Animated, {
 import { Ionicons } from '@expo/vector-icons';
 import { getOpenStatus, WEEK_ORDER } from '../utils/openStatus';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-import type { ThemeColors } from '../theme/colors';
+import { inkScrim, withAlpha, type ThemeColors } from '../theme/colors';
 import type { VenueWithId } from '../types';
+import type { LinkKind } from '../deck/types';
+import { useAuth } from '../context/AuthContext';
+import { useSquad } from '../context/SquadContext';
+import { sendMessage } from '../services/chatService';
 
 interface VenueDetailsSheetProps {
   venue: VenueWithId | null;
   onClose: () => void;
+  /** A contact or social link was tapped (taste signal). Not fired for the claim CTA. */
+  onLinkTap?: (kind: LinkKind) => void;
 }
 
 function openUrl(url: string) {
@@ -53,9 +59,17 @@ function socialUrl(value: string, base: string): string {
  * that isn't on the card front — description, contact & socials, weekly
  * trading hours (today highlighted), full address, all categories.
  */
-export default function VenueDetailsSheet({ venue, onClose }: VenueDetailsSheetProps) {
+export default function VenueDetailsSheet({ venue, onClose, onLinkTap }: VenueDetailsSheetProps) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const { user } = useAuth();
+  const { squad, squadId } = useSquad();
+  const [sentTo, setSentTo] = React.useState<string | null>(null);
+
+  function openLink(kind: LinkKind, url: string) {
+    onLinkTap?.(kind);
+    openUrl(url);
+  }
 
   const translateY = useSharedValue(0);
   const dragPan = Gesture.Pan()
@@ -120,8 +134,8 @@ export default function VenueDetailsSheet({ venue, onClose }: VenueDetailsSheetP
                       {
                         backgroundColor:
                           openStatus.state === 'open'
-                            ? 'rgba(45, 212, 191, 0.15)'
-                            : 'rgba(248, 113, 113, 0.15)',
+                            ? withAlpha(colors.like, 0.1)
+                            : withAlpha(colors.nope, 0.1),
                       },
                     ]}
                   >
@@ -168,9 +182,36 @@ export default function VenueDetailsSheet({ venue, onClose }: VenueDetailsSheetP
                     }}
                   >
                     <Text style={styles.claimButtonText}>Own this business? Claim it</Text>
-                    <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+                    <Ionicons name="arrow-forward" size={16} color={colors.onPrimary} />
                   </Pressable>
                 </View>
+              ) : null}
+
+              {squad && squadId && user ? (
+                <Pressable
+                  style={[styles.claimButton, sentTo === venue.id && styles.sentButton]}
+                  disabled={sentTo === venue.id}
+                  onPress={() => {
+                    setSentTo(venue.id);
+                    sendMessage(
+                      squadId,
+                      squad,
+                      user.uid,
+                      squad.memberNames[user.uid] || 'Me',
+                      '',
+                      { id: venue.id, name: venue.name }
+                    ).catch(() => setSentTo(null));
+                  }}
+                >
+                  <Text style={styles.claimButtonText}>
+                    {sentTo === venue.id ? 'Sent to your squad' : 'Send to squad chat'}
+                  </Text>
+                  <Ionicons
+                    name={sentTo === venue.id ? 'checkmark' : 'chatbubbles-outline'}
+                    size={16}
+                    color={colors.onPrimary}
+                  />
+                </Pressable>
               ) : null}
 
               <Section title="Description" styles={styles}>
@@ -181,7 +222,7 @@ export default function VenueDetailsSheet({ venue, onClose }: VenueDetailsSheetP
 
               <Section title="Contact & Socials" styles={styles}>
                 {venue.phone ? (
-                  <Pressable style={styles.linkRow} onPress={() => openUrl(`tel:${venue.phone}`)}>
+                  <Pressable style={styles.linkRow} onPress={() => openLink('phone', `tel:${venue.phone}`)}>
                     <Ionicons name="call-outline" size={18} color={colors.primary} />
                     <Text style={styles.linkText}>{venue.phone}</Text>
                   </Pressable>
@@ -192,7 +233,8 @@ export default function VenueDetailsSheet({ venue, onClose }: VenueDetailsSheetP
                   <Pressable
                     style={styles.linkRow}
                     onPress={() =>
-                      openUrl(
+                      openLink(
+                        'website',
                         /^https?:\/\//i.test(venue.website)
                           ? venue.website
                           : `https://${venue.website}`
@@ -210,7 +252,7 @@ export default function VenueDetailsSheet({ venue, onClose }: VenueDetailsSheetP
                     <Pressable
                       style={styles.socialButton}
                       onPress={() =>
-                        openUrl(socialUrl(socialLinks.instagram, 'https://instagram.com/'))
+                        openLink('instagram', socialUrl(socialLinks.instagram, 'https://instagram.com/'))
                       }
                     >
                       <Ionicons name="logo-instagram" size={18} color={colors.primary} />
@@ -221,7 +263,7 @@ export default function VenueDetailsSheet({ venue, onClose }: VenueDetailsSheetP
                     <Pressable
                       style={styles.socialButton}
                       onPress={() =>
-                        openUrl(socialUrl(socialLinks.tiktok, 'https://tiktok.com/@'))
+                        openLink('tiktok', socialUrl(socialLinks.tiktok, 'https://tiktok.com/@'))
                       }
                     >
                       <Ionicons name="logo-tiktok" size={18} color={colors.primary} />
@@ -232,7 +274,7 @@ export default function VenueDetailsSheet({ venue, onClose }: VenueDetailsSheetP
                     <Pressable
                       style={styles.socialButton}
                       onPress={() =>
-                        openUrl(socialUrl(socialLinks.facebook, 'https://facebook.com/'))
+                        openLink('facebook', socialUrl(socialLinks.facebook, 'https://facebook.com/'))
                       }
                     >
                       <Ionicons name="logo-facebook" size={18} color={colors.primary} />
@@ -301,10 +343,11 @@ function Section({
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     flex: { flex: 1 },
+    sentButton: { opacity: 0.6 },
     backdropWrap: { flex: 1, justifyContent: 'flex-end' },
     backdrop: {
       ...StyleSheet.absoluteFillObject,
-      backgroundColor: 'rgba(10, 5, 8, 0.55)',
+      backgroundColor: inkScrim(0.55),
     },
     sheet: {
       maxHeight: '85%',
@@ -392,7 +435,7 @@ const createStyles = (colors: ThemeColors) =>
       borderRadius: 999,
       backgroundColor: colors.primary,
     },
-    claimButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+    claimButtonText: { color: colors.onPrimary, fontSize: 14, fontWeight: '700' },
 
     section: { marginTop: 26 },
     sectionTitle: {

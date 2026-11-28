@@ -13,14 +13,40 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { adsModule, adsSupported, REWARDED_AD_UNIT_ID } from './adsModule';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-import type { ThemeColors } from '../theme/colors';
+import { inkScrim, type ThemeColors } from '../theme/colors';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 
 // Guarded at module scope: null in Expo Go, real hook in dev builds. The
 // component that calls it is only mounted when adsSupported is true.
 const useRewardedAd = adsModule?.useRewardedAd;
 
-export const SWIPES_PER_REWARD = 15;
+// ── The free-tier swipe economy ─────────────────────────────────────────────
+// Both halves live here, next to the modal that spends them, because this is
+// the screen where a free user meets the limit.
+
+/**
+ * The free session budget is ROLLED per session inside this window rather than
+ * fixed, so the wall never lands on a number the user can count down to. A
+ * fixed cap trains people to ration the last few swipes; a variable one keeps
+ * the deck feeling like a deck right up to the prompt.
+ *
+ * Deliberately NOT re-rolled on refill — see SWIPES_PER_REWARD below.
+ */
+export const MIN_FREE_SWIPES_PER_SESSION = 45;
+export const MAX_FREE_SWIPES_PER_SESSION = 55;
+
+/** One session's swipe allowance. Call once per session, not per render. */
+export function rollFreeSwipeBudget(): number {
+  const span = MAX_FREE_SWIPES_PER_SESSION - MIN_FREE_SWIPES_PER_SESSION + 1;
+  return MIN_FREE_SWIPES_PER_SESSION + Math.floor(Math.random() * span);
+}
+
+/**
+ * Swipes granted for one completed rewarded video. FLAT, unlike the opening
+ * budget: a refill is a transaction the user just paid attention for, and the
+ * amount they get back has to be predictable to feel like a fair trade.
+ */
+export const SWIPES_PER_REWARD = 25;
 
 interface OutOfSwipesModalProps {
   visible: boolean;
@@ -55,9 +81,10 @@ export default function OutOfSwipesModal({
 
           <Text style={styles.emoji}>🥃</Text>
           <Text style={styles.title}>You&apos;re out of swipes</Text>
+          {/* Deliberately quotes no number: the session budget is rolled in a
+              45–55 window, and "that's your 47 free swipes" reads like a bug. */}
           <Text style={styles.subtitle}>
-            That&apos;s your {SWIPES_PER_REWARD} free swipes for this session. Keep the night
-            going:
+            That&apos;s your free swipes for this session. Keep the night going:
           </Text>
 
           <Pressable
@@ -177,7 +204,7 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     scrim: {
       flex: 1,
-      backgroundColor: 'rgba(10, 5, 8, 0.8)',
+      backgroundColor: inkScrim(0.8),
       alignItems: 'center',
       justifyContent: 'center',
       paddingHorizontal: 28,

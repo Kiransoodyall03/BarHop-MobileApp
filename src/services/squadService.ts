@@ -1,8 +1,8 @@
 import {
-  addDoc,
   arrayRemove,
   arrayUnion,
   collection,
+  deleteDoc,
   deleteField,
   doc,
   getDoc,
@@ -10,10 +10,13 @@ import {
   limit,
   onSnapshot,
   query,
-  runTransaction,
   serverTimestamp,
+  setDoc,
+  Timestamp,
   updateDoc,
   where,
+  writeBatch,
+  type DocumentReference,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
@@ -139,8 +142,9 @@ export async function createSquad(
   // it simply shows published venues until someone with a location joins.
   const districtIds = await safeResolveDistrictIds(location);
 
-  const pin = generatePin();
-  const ref = await addDoc(collection(db, 'squads'), {
+  // Pre-generated id so the squad doc and its squadPins doc can share a batch.
+  const squadRef = doc(collection(db, 'squads'));
+  const squadData = (pin: string) => ({
     pin,
     hostId: userId,
     members: [userId],
@@ -152,7 +156,80 @@ export async function createSquad(
     deckDistrictIds: districtIds,
     createdAt: serverTimestamp(),
   });
-  return { squadId: ref.id, pin };
+
+  let lastError: unknown = null;
+  // One PIN plus up to 3 retries on a clash.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const pin = generatePin();
+    const pinRef = doc(db, 'squadPins', pin);
+    let pinTaken: boolean;
+    try {
+      pinTaken = (await getDoc(pinRef)).exists();
+    } catch (error) {
+      if (!isPermissionDenied(error)) throw error;
+      // squadPins rules not live yet (pre deploy A): legacy create, squad doc only.
+      await setDoc(squadRef, squadData(pin));
+      return { squadId: squadRef.id, pin };
+    }
+    if (pinTaken) continue;
+
+    const batch = writeBatch(db);
+    batch.set(squadRef, squadData(pin));
+    batch.set(pinRef, { squadId: squadRef.id, hostId: userId, createdAt: serverTimestamp() });
+    try {
+      await batch.commit();
+      pinEnsured.add(squadRef.id);
+      return { squadId: squadRef.id, pin };
+    } catch (error) {
+      // The PIN read was allowed, so a denial means another host claimed it first.
+      if (!isPermissionDenied(error)) throw error;
+      lastError = error;
+    }
+  }
+  throw lastError ?? new Error('Could not find a free squad PIN. Please try again.');
+}
+
+function isPermissionDenied(error: unknown): boolean {
+  return (error as { code?: string } | null)?.code === 'permission-denied';
+}
+
+const NO_SQUAD_FOR_PIN = 'No active squad found for that PIN. Double-check it with your host.';
+
+/**
+ * Squad ref for a PIN: the squadPins doc first, then the legacy pin query.
+ * Throws a readable Error when nothing (or more than one squad) matches.
+ */
+async function findSquadByPin(pin: string): Promise<DocumentReference> {
+  try {
+    const pinSnap = await getDoc(doc(db, 'squadPins', pin));
+    const squadId = pinSnap.exists() ? pinSnap.data().squadId : null;
+    if (typeof squadId === 'string' && squadId) return doc(db, 'squads', squadId);
+  } catch (error) {
+    if (!isPermissionDenied(error)) throw error;
+  }
+
+  // Legacy path (removed after rules deploy B): squads created by old builds
+  // have no squadPins doc.
+  let snapshot;
+  try {
+    snapshot = await getDocs(
+      query(
+        collection(db, 'squads'),
+        where('pin', '==', pin),
+        where('isActive', '==', true),
+        limit(2)
+      )
+    );
+  } catch (error) {
+    if (isPermissionDenied(error)) throw new Error(NO_SQUAD_FOR_PIN);
+    throw error;
+  }
+  if (snapshot.size > 1) {
+    throw new Error('That PIN matches more than one squad. Ask your host to start a new squad.');
+  }
+  const match = snapshot.docs[0];
+  if (!match) throw new Error(NO_SQUAD_FOR_PIN);
+  return match.ref;
 }
 
 /**
@@ -199,10 +276,10 @@ export async function ensureDeckDistricts(
 }
 
 /**
- * Joins an active squad by PIN. Runs as a TRANSACTION so the member-capacity
- * check and the write are atomic — two friends tapping Join at the same
- * moment can't push a free squad past its cap. Throws SquadLimitError
- * (write aborted) when the squad is full, or a plain Error for a bad PIN.
+ * Joins an active squad by PIN with a plain self-join (no transaction: after
+ * rules deploy B a non-member can't read the squad). The member cap is
+ * enforced by the rules, so a denied join means the squad is full. Throws
+ * SquadLimitError when the squad is full, or a plain Error for a bad PIN.
  */
 export async function joinSquad(
   userId: string,
@@ -212,55 +289,46 @@ export async function joinSquad(
   location?: StoredLocation | null,
   photoURL?: string | null
 ): Promise<string> {
-  const normalized = pin.trim().toUpperCase();
-  const snapshot = await getDocs(
-    query(
-      collection(db, 'squads'),
-      where('pin', '==', normalized),
-      where('isActive', '==', true),
-      limit(1)
-    )
-  );
-  const match = snapshot.docs[0];
-  if (!match) {
-    throw new Error('No active squad found for that PIN. Double-check it with your host.');
+  const squadRef = await findSquadByPin(pin.trim().toUpperCase());
+
+  // After rules deploy B a non-member can't read the squad, so the client-side
+  // checks below only run when the read is allowed; the rules enforce the rest.
+  let squad: Squad | null = null;
+  try {
+    const snap = await getDoc(squadRef);
+    if (!snap.exists()) throw new Error(NO_SQUAD_FOR_PIN);
+    squad = snap.data() as Squad;
+  } catch (error) {
+    if (!isPermissionDenied(error)) throw error;
+  }
+  if (squad && squad.isActive !== true) {
+    throw new Error('That squad just ended. Ask your host for a new PIN.');
+  }
+  // Re-joining a squad you're already in never counts against limits (or writes).
+  if (squad?.members.includes(userId)) return squadRef.id;
+
+  const { maxSquads } = limitsForTier(joinerTier);
+  if (Number.isFinite(maxSquads) && (await countActiveSquads(userId)) >= maxSquads) {
+    throw new SquadLimitError(
+      'max-squads',
+      `${tierLabel(joinerTier)} accounts can be in ${maxSquads} active squads at a time.`
+    );
   }
 
-  // Re-joining a squad you're already in never counts against limits.
-  const alreadyMember = (match.data() as Squad).members.includes(userId);
-  if (!alreadyMember) {
-    const { maxSquads } = limitsForTier(joinerTier);
-    if (Number.isFinite(maxSquads) && (await countActiveSquads(userId)) >= maxSquads) {
-      throw new SquadLimitError(
-        'max-squads',
-        `${tierLabel(joinerTier)} accounts can be in ${maxSquads} active squads at a time.`
-      );
-    }
+  // Capacity follows the SQUAD's tier (set from its host at creation). The
+  // rules mirror this cap (squadMemberCap), which also covers the join race.
+  const { maxMembersPerSquad } = limitsForTier(squad?.tier);
+  const fullMessage = `${tierLabel(squad?.tier)} squads hold ${maxMembersPerSquad} members.`;
+  if (squad && squad.members.length >= maxMembersPerSquad) {
+    throw new SquadLimitError('squad-full', fullMessage);
   }
 
-  // Resolved BEFORE the transaction: a transaction body can retry, and doing
-  // network work inside one multiplies those retries.
   const joinerDistrictIds = await safeResolveDistrictIds(location);
 
-  await runTransaction(db, async (tx) => {
-    const fresh = await tx.get(match.ref);
-    if (!fresh.exists() || fresh.data().isActive !== true) {
-      throw new Error('That squad just ended. Ask your host for a new PIN.');
-    }
-    const squad = fresh.data() as Squad;
-    if (squad.members.includes(userId)) return; // already in — no-op
-
-    // Capacity follows the SQUAD's tier (set from its host at creation).
-    const { maxMembersPerSquad } = limitsForTier(squad.tier);
-    if (squad.members.length >= maxMembersPerSquad) {
-      throw new SquadLimitError(
-        'squad-full',
-        `${tierLabel(squad.tier)} squads hold ${maxMembersPerSquad} members.`
-      );
-    }
-
-    tx.update(match.ref, {
-      members: [...squad.members, userId],
+  try {
+    // Plain self-join (rules deploy B lets a non-member change only these keys).
+    await updateDoc(squadRef, {
+      members: arrayUnion(userId),
       [`memberNames.${userId}`]: displayName,
       ...(photoURL ? { [`memberPhotos.${userId}`]: photoURL } : {}),
       // The joiner's districts widen the shared deck for EVERYONE — that is the
@@ -271,8 +339,12 @@ export async function joinSquad(
         ? { deckDistrictIds: arrayUnion(...joinerDistrictIds) }
         : {}),
     });
-  });
-  return match.id;
+  } catch (error) {
+    // The rules refuse a join past the cap; surface it as the upsell, not a crash.
+    if (isPermissionDenied(error)) throw new SquadLimitError('squad-full', fullMessage);
+    throw error;
+  }
+  return squadRef.id;
 }
 
 /** Real-time squad listener — the lobby and match detection both hang off this. */
@@ -301,14 +373,131 @@ export async function leaveSquad(
 ): Promise<void> {
   const ref = doc(db, 'squads', squadId);
   if (isHost) {
-    await updateDoc(ref, { isActive: false });
+    // Ending also drops every member's live location (rules allow the host this
+    // whole-map delete only together with isActive:false).
+    await updateDoc(ref, { isActive: false, memberLocations: deleteField() });
+    await deleteSquadPin(ref);
   } else {
     await updateDoc(ref, {
       members: arrayRemove(userId),
       [`memberNames.${userId}`]: deleteField(),
       [`memberPhotos.${userId}`]: deleteField(),
       [`memberLocations.${userId}`]: deleteField(),
+      [`memberPushTokens.${userId}`]: deleteField(),
     });
+  }
+}
+
+/** Best effort, never throws: kills an ended squad's PIN doc if it still points here. */
+async function deleteSquadPin(squadRef: DocumentReference): Promise<void> {
+  try {
+    const squadSnap = await getDoc(squadRef);
+    const pin = squadSnap.exists() ? (squadSnap.data() as Squad).pin : null;
+    if (!pin) return;
+    const pinRef = doc(db, 'squadPins', pin);
+    const pinSnap = await getDoc(pinRef);
+    if (pinSnap.exists() && pinSnap.data().squadId === squadRef.id) await deleteDoc(pinRef);
+  } catch (error) {
+    console.warn('[squadService] squad PIN cleanup failed:', error);
+  }
+}
+
+// Hosted squads whose PIN doc was created or checked this app session.
+const pinEnsured = new Set<string>();
+
+/**
+ * A host on this build creates the missing squadPins doc for an active squad
+ * they host (squads made by old builds, or before rules deploy A). Checked
+ * once per squad per app session. Best effort; never throws.
+ */
+export async function ensureSquadPin(squad: SquadWithId, userId: string): Promise<void> {
+  if (squad.hostId !== userId || squad.isActive !== true || !squad.pin) return;
+  if (pinEnsured.has(squad.id)) return;
+  pinEnsured.add(squad.id);
+  try {
+    const pinRef = doc(db, 'squadPins', squad.pin);
+    // A PIN doc for another squad is a clash the admin back-fill re-PINs; leave it.
+    if ((await getDoc(pinRef)).exists()) return;
+    await setDoc(pinRef, { squadId: squad.id, hostId: userId, createdAt: serverTimestamp() });
+  } catch (error) {
+    // Expected before rules deploy A (squadPins denied).
+    console.warn('[squadService] squad PIN back-fill failed:', error);
+  }
+}
+
+// ── Squad "seen" (users/{uid}/squadSeen/{squadId}) ───────────────────────────
+
+const SEEN_CAP = 3000; // the rules refuse more ids than this
+const SEEN_KEEP = 2000;
+const SEEN_TTL_MS = 30 * 86_400_000;
+
+// `${uid}/${squadId}` -> ids in write order (oldest first), from the last
+// successful read plus this session's adds/removes, so a rebuild sees local swipes.
+const seenCache = new Map<string, string[]>();
+let seenWarned = false;
+
+function warnSeen(error: unknown): void {
+  if (seenWarned) return;
+  seenWarned = true;
+  console.warn('[squadService] squadSeen unavailable:', error);
+}
+
+function seenRef(userId: string, squadId: string) {
+  return doc(db, 'users', userId, 'squadSeen', squadId);
+}
+
+function seenStamp() {
+  return {
+    updatedAt: serverTimestamp(),
+    expiresAt: Timestamp.fromMillis(Date.now() + SEEN_TTL_MS),
+  };
+}
+
+/** Fire-and-forget; never batched with or awaited before the squad swipe writes. */
+export function addSquadSeen(userId: string, squadId: string, venueId: string): void {
+  const ids = seenCache.get(`${userId}/${squadId}`);
+  if (ids && !ids.includes(venueId)) ids.push(venueId);
+  if (ids && ids.length >= SEEN_CAP) {
+    ids.splice(0, ids.length - SEEN_KEEP);
+    setDoc(seenRef(userId, squadId), { venueIds: [...ids], ...seenStamp() }).catch(warnSeen);
+    return;
+  }
+  setDoc(
+    seenRef(userId, squadId),
+    { venueIds: arrayUnion(venueId), ...seenStamp() },
+    { merge: true }
+  ).catch(warnSeen);
+}
+
+/** Fire-and-forget (rewind). */
+export function removeSquadSeen(userId: string, squadId: string, venueId: string): void {
+  const ids = seenCache.get(`${userId}/${squadId}`);
+  const at = ids ? ids.indexOf(venueId) : -1;
+  if (ids && at >= 0) ids.splice(at, 1);
+  setDoc(
+    seenRef(userId, squadId),
+    { venueIds: arrayRemove(venueId), ...seenStamp() },
+    { merge: true }
+  ).catch(warnSeen);
+}
+
+/**
+ * Venue ids this member judged in the squad. null means it could NOT be read
+ * (not "empty"); the deck then counts "likes include you" as judged.
+ */
+export async function fetchSquadSeen(userId: string, squadId: string): Promise<string[] | null> {
+  const key = `${userId}/${squadId}`;
+  const cached = seenCache.get(key);
+  if (cached) return [...cached];
+  try {
+    const snap = await getDoc(seenRef(userId, squadId));
+    const raw: unknown = snap.exists() ? snap.data().venueIds : [];
+    const ids = Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : [];
+    seenCache.set(key, ids);
+    return [...ids];
+  } catch (error) {
+    warnSeen(error);
+    return null;
   }
 }
 

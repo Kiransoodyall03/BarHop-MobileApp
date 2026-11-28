@@ -48,3 +48,7 @@ google-services.json
 # generated native folders
 /ios
 /android
+
+# deck-sim build output (scripts/deck-sim)
+.deck-sim/
+firestore-debug.log

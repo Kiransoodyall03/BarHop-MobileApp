@@ -3,6 +3,8 @@
 // webapp's types.ts — the two apps read/write the same Firestore documents,
 // so these must stay in sync with that file.
 
+import type { ReasonChip, ReturnReason } from './deck/types';
+
 // Represents Firestore Timestamps
 export interface FirestoreTimestamp {
   seconds: number;
@@ -87,6 +89,42 @@ export interface Venue {
   // the Creator webapp / sourced from Foursquare attributes. Matched against
   // VenueFilters.dietary; venues without it are treated leniently (kept).
   dietaryOptions?: string[];
+
+  // ⚠️ SHARED CONTRACT — 0–5 stars, written by the Creator webapp (owner-set or
+  // sourced from the provider). Display only: owners can write it, so it is no
+  // longer a deck-order key (plan 0c). The engine trusts a rating only from the
+  // stub with the same placeId (ratingSource 'foursquare'), via venue.trusted.
+  //
+  // Foursquare exposes ratings as a PREMIUM field, so auto-created stubs carry
+  // one only if refreshDistrictVenues starts requesting it.
+  rating?: number;
+
+  // ── Night Engine enrichment (all optional; validated at read, bad values dropped) ──
+  // Who wrote `rating`. A rating without a source is never trusted for ranking.
+  ratingSource?: 'owner' | 'foursquare';
+  // Foursquare popularity 0–1. Trusted only from the stub with the same placeId.
+  fsqPopularity?: number;
+  // Foursquare price tier 1–4. Trusted only from the stub with the same placeId.
+  priceTier?: number;
+  // Owner checkbox (explicit false when unticked) or Foursquare gay-bar categories.
+  lgbtqFriendly?: boolean;
+  // Set once at first publish (rules lock it). Missing ⇒ "not new", never back-filled.
+  publishedAt?: FirestoreTimestamp | Date;
+}
+
+// Trusted Foursquare data for a Creator venue, copied by venueService from the
+// stub with the same placeId. The engine reads rating/fsqPopularity/priceTier/
+// FSQ hours for a Creator venue ONLY from here, never from the owner-written doc.
+export interface TrustedStubData {
+  hours?: OperatingHours;
+  rating?: number;
+  ratingSource?: 'foursquare';
+  fsqPopularity?: number;
+  priceTier?: number;
+  lgbtqFriendly?: boolean;
+  // The stub's coordinates; a Creator venue without its own borrows these.
+  latitude?: number;
+  longitude?: number;
 }
 
 // A venue as fetched from Firestore: document data + the document ID, which
@@ -98,6 +136,8 @@ export interface VenueWithId extends Venue {
   // so analytics writes must be skipped and the card shows an "unclaimed"
   // affordance. Absent/false ⇒ a real owner-created venue document.
   autoCreated?: boolean;
+  // Creator venues only, when a stub with the same placeId was loaded.
+  trusted?: TrustedStubData;
 }
 
 export type SwipeDirection = 'left' | 'right';
@@ -106,7 +146,14 @@ export type SwipeDirection = 'left' | 'right';
 // slots (free tier). Ad items are dismiss-only — swiping one records nothing
 // and never consumes a swipe.
 export type DeckItem =
-  | { kind: 'venue'; id: string; venue: VenueWithId }
+  | {
+      kind: 'venue';
+      id: string; // always venue.id (no in-deck repeats)
+      venue: VenueWithId;
+      chip?: ReasonChip | null;
+      // Set by the engine when this card is a second chance; the session copies it into the swipe write.
+      returnReason?: ReturnReason | null;
+    }
   | { kind: 'ad'; id: string };
 
 // Document shape written to users/{uid}/swipedVenues/{venueId}
@@ -114,6 +161,27 @@ export interface SwipeRecord {
   venueId: string;
   direction: SwipeDirection;
   swipedAt: FirestoreTimestamp | Date;
+
+  // ── v2 (all optional so v1 records still type-check) ──
+  // direction = latest verdict; swipedAt = first swipe, never rewritten.
+  v?: 2;
+  updatedAt?: FirestoreTimestamp | Date; // latest verdict
+  placeId?: string;
+  cats?: string[]; // up to 3; omitted while learning is off
+  genres?: string[]; // omitted while learning is off
+  creator?: boolean;
+  imgKeys?: string[]; // up to 6
+  firstDirection?: SwipeDirection;
+  passCount?: number; // v1 default: 1
+  friendLikesAtPass?: number; // a COUNT, never uids; 0 when sharing and nobody liked it
+  secondLook?: {
+    reason: ReturnReason;
+    direction: SwipeDirection;
+    at: FirestoreTimestamp | Date;
+    prevDirection: SwipeDirection;
+  };
+  // Left records with passCount < 3 only (now + 18 months, rewritten each write).
+  expiresAt?: FirestoreTimestamp | Date;
 }
 
 // ── District venue cache (auto-created cards) ────────────────────────────────
@@ -146,7 +214,22 @@ export interface StubVenue {
   // (Foursquare returns prefix/suffix halves; the app never sees that format)
   // and capped at 800px for mobile data cost. Absent when the place has no
   // photo ⇒ the card shows the 🍸 fallback rather than a broken image.
+  //
+  // Also affects deck POSITION, not just appearance: an imageless card scores
+  // lower and never leads the deck (and sinks within the 25 km bucket in the
+  // utils/deckOrder fallback), because a 🍸 emoji is the weakest opener.
   photoUrl?: string;
+  // 0–5 stars when the snapshot carries one — see Venue.rating for why this is
+  // usually absent on stubs. inflateStub keeps it only with ratingSource.
+  rating?: number;
+
+  // ── Night Engine enrichment (behind FSQ_ENRICH_* flags; validated at read) ──
+  hours?: OperatingHours;
+  ratingSource?: 'foursquare'; // rating is dropped by inflateStub without it
+  fsqPopularity?: number;
+  priceTier?: number;
+  lgbtqFriendly?: boolean;
+  publishedAt?: FirestoreTimestamp | Date;
 }
 
 // districtVenues/{districtId} — the shared cache document.
@@ -230,6 +313,9 @@ export interface ConsumerProfile {
   location?: StoredLocation;
   locationPermission?: LocationPermissionState;
   profileCompleted?: boolean;
+  // Set once the first-run tutorial is finished or skipped. Absent on accounts
+  // that predate the tutorial, so those users see it once too.
+  tutorialCompleted?: boolean;
   // Short shareable code others type to send a friend request. Generated
   // lazily on first use — see ensureFriendCode. The reverse lookup lives in
   // friendCodes/{code}, because users/{uid} is not readable by anyone else.
@@ -368,7 +454,6 @@ export const DISTANCE_OPTIONS: { value: number; label: string }[] = [
   { value: 5, label: '5 km' },
   { value: 10, label: '10 km' },
   { value: 25, label: '25 km' },
-  { value: 50, label: '50 km' },
 ];
 
 export const BUSYNESS_META: Record<
@@ -431,6 +516,8 @@ export interface Squad {
   // useLiveLocationTracking). Absent/stale once they switch away or close
   // the app — there is no background tracking.
   memberLocations?: Record<string, StoredLocation>;
+  // uid → Expo push token, so squad chat can notify members (users/{uid} is owner-read-only).
+  memberPushTokens?: Record<string, string>;
   isActive: boolean;
   likes?: Record<string, string[]>; // venueId → uids who right-swiped
   // Squad capacity follows the HOST's consumer tier at creation time.
@@ -455,6 +542,20 @@ export interface Squad {
 /** A squad document plus its ID — what the multi-squad picker renders. */
 export interface SquadWithId extends Squad {
   id: string;
+}
+
+/** squadPins/{pin} — PIN → squad lookup (rules deploy A). Exactly these keys. */
+export interface SquadPinDoc {
+  squadId: string;
+  hostId: string;
+  createdAt: FirestoreTimestamp | Date;
+}
+
+/** users/{uid}/squadSeen/{squadId} — venues this member judged in that squad. */
+export interface SquadSeenDoc {
+  venueIds: string[]; // at most 3 000; compacted to the newest 2 000
+  updatedAt: FirestoreTimestamp | Date;
+  expiresAt: FirestoreTimestamp | Date; // +30 days
 }
 
 /**
@@ -518,6 +619,9 @@ export interface FriendCodeDoc {
 export interface UserLikes {
   venueIds: string[];
   updatedAt: FirestoreTimestamp | Date;
+  // Written true when the user acknowledges the friend-naming notice. Only
+  // likers with this set may be named in another friend's chips.
+  nameInChips?: boolean;
 }
 
 /** Deterministic friendship document ID for a pair of uids. */
@@ -539,4 +643,22 @@ export function friendUidOf(friendship: Friendship, myUid: string): string {
 export interface FriendMatch {
   venueId: string;
   friendUids: string[];
+}
+
+/** squads/{squadId}/messages/{id} — squad chat. */
+export interface SquadMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  venueId?: string;
+  venueName?: string;
+  /** Absent on pre-Pro-layer messages: read those as text/venue. */
+  kind?: 'text' | 'venue' | 'sticker' | 'gif';
+  sticker?: string; // "pack/id", see src/chat/stickers.ts
+  gifUrl?: string;
+  gifW?: number;
+  gifH?: number;
+  bubble?: string; // see src/chat/bubbles.ts; unknown ids render as default
+  createdAt: FirestoreTimestamp | null; // null until the server timestamp lands
 }

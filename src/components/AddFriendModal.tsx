@@ -16,7 +16,7 @@ import { useFriends } from '../context/FriendsContext';
 import { ensureFriendCode, FriendRequestError } from '../services/friendService';
 import { describeFirebaseError } from '../utils/firebaseErrors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-import type { ThemeColors } from '../theme/colors';
+import { inkScrim, type ThemeColors } from '../theme/colors';
 
 interface AddFriendModalProps {
   visible: boolean;
@@ -199,7 +199,7 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     scrim: {
       flex: 1,
-      backgroundColor: 'rgba(10, 5, 8, 0.8)',
+      backgroundColor: inkScrim(0.8),
       alignItems: 'center',
       justifyContent: 'center',
       paddingHorizontal: 28,

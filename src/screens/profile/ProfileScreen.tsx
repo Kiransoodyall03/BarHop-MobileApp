@@ -20,6 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Avatar from '../../components/Avatar';
 import { useAuth } from '../../context/AuthContext';
 import { useSquad } from '../../context/SquadContext';
+import { usePreferences } from '../../context/PreferencesContext';
 import { signOutUser } from '../../services/authService';
 import { captureLocation } from '../../services/profileService';
 import { useLiveLocationTracking } from '../../hooks/useLiveLocationTracking';
@@ -27,6 +28,11 @@ import { useIsFocused } from '@react-navigation/native';
 import { removeSampleVenues, seedSampleVenues } from '../../dev/sampleVenues';
 import { useConsumerSubscription } from '../../hooks/useConsumerSubscription';
 import RedeemCodeModal from '../../components/RedeemCodeModal';
+import ProUpsellModal from '../../components/ProUpsellModal';
+import { tasteStore, useTaste } from '../../services/tasteStore';
+import { resetGate } from '../../deck/records';
+import type { ResetGateResult } from '../../deck/types';
+import { PRIVACY_URL } from '../../utils/links';
 import { toDate } from '../../utils/timestamps';
 import { useTheme, useThemedStyles, type ThemePreference } from '../../theme/ThemeContext';
 import type { ThemeColors } from '../../theme/colors';
@@ -53,6 +59,11 @@ export default function ProfileScreen({ navigation }: Props) {
   const { squadId, isInSquad } = useSquad();
   const { colors, preference, setPreference } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const { hideSwipeAnimations, hideSwipeAnimationsChoice, setHideSwipeAnimations } =
+    usePreferences();
+  const swipeAnimationsSubtitle =
+    (hideSwipeAnimations ? 'NOPE and YEAH effects are off' : 'Shows NOPE and YEAH as you swipe') +
+    (hideSwipeAnimationsChoice === null ? ' · Matches your device setting' : '');
   const [locating, setLocating] = useState(false);
   const [redeemVisible, setRedeemVisible] = useState(false);
   const { isPro, tier } = useConsumerSubscription();
@@ -61,6 +72,17 @@ export default function ProfileScreen({ navigation }: Props) {
   // root typing rather than this screen's ProfileStack `navigation` prop.
   const rootNavigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [seeding, setSeeding] = useState(false);
+  const tasteDoc = useTaste().doc;
+  // Kept apart from visibility so the message doesn't blank while the modal fades out.
+  const [tasteUpsell, setTasteUpsell] = useState({ visible: false, message: '' });
+  // Free users: once every 60 days. Pro: always. Turning learning back on uses it too.
+  const gate = tasteDoc ? resetGate(isPro, tasteDoc.resetAt, Date.now()) : null;
+  const nextFreeDate = gate?.nextFreeAt != null ? new Date(gate.nextFreeAt).toLocaleDateString() : '';
+  const resetSubtitle = isPro
+    ? 'Start fresh any time'
+    : gate?.allowed
+      ? 'Once every 60 days'
+      : `Next free reset ${nextFreeDate}`;
 
   const displayName =
     profile?.displayName ||
@@ -117,6 +139,98 @@ export default function ProfileScreen({ navigation }: Props) {
     ]);
   }
 
+  function showTasteUpsell(message: string) {
+    setTasteUpsell({ visible: true, message });
+  }
+
+  function runGated(action: () => ResetGateResult) {
+    try {
+      const result = action();
+      if (!result.allowed && result.nextFreeAt != null) {
+        showTasteUpsell(
+          `Your next free reset is on ${new Date(result.nextFreeAt).toLocaleDateString()}.`
+        );
+      }
+    } catch (error) {
+      console.warn('[ProfileScreen] taste action failed:', error);
+      Alert.alert('Something went wrong', 'Please try again.');
+    }
+  }
+
+  function handleResetTaste() {
+    if (!gate) return;
+    if (!gate.allowed) {
+      showTasteUpsell(`Your next free reset is on ${nextFreeDate}.`);
+      return;
+    }
+    Alert.alert(
+      'Reset your taste?',
+      "Your deck forgets what it has learned and starts fresh. Your swipe history stays so cards don't repeat." +
+        (isPro ? '' : ' Free resets are once every 60 days.'),
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Reset', style: 'destructive', onPress: () => runGated(() => tasteStore.reset(isPro)) },
+      ]
+    );
+  }
+
+  function handleDeleteTaste() {
+    Alert.alert(
+      'Delete your taste data?',
+      "This wipes what BarHop has learned from your swipes, on this phone and in your account, and pauses learning. Your swipe history stays so cards don't repeat.",
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () =>
+            tasteStore.deleteAll().catch((error) => {
+              console.warn('[ProfileScreen] taste delete failed:', error);
+              Alert.alert('Could not delete', 'Check your connection and try again.');
+            }),
+        },
+      ]
+    );
+  }
+
+  function handleEnableLearning() {
+    if (!gate) return;
+    if (!gate.allowed) {
+      showTasteUpsell(
+        `Turning learning back on uses your free reset. Your next one is on ${nextFreeDate}.`
+      );
+      return;
+    }
+    Alert.alert(
+      'Turn learning back on?',
+      'BarHop starts learning from your swipes again, from a fresh start.' +
+        (isPro ? '' : ' This uses your free reset for the next 60 days.'),
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Turn on', onPress: () => runGated(() => tasteStore.enableLearning(isPro)) },
+      ]
+    );
+  }
+
+  function handleStopLgbtqSync() {
+    Alert.alert(
+      'Stop syncing LGBTQ+ signal?',
+      'It is removed from your account and kept only on this phone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Stop syncing',
+          style: 'destructive',
+          onPress: () =>
+            tasteStore.stopLgbtqSync().catch((error) => {
+              console.warn('[ProfileScreen] LGBTQ+ sync stop failed:', error);
+              Alert.alert('Could not update', 'Check your connection and try again.');
+            }),
+        },
+      ]
+    );
+  }
+
   async function handleSeedSamples() {
     if (!user || seeding) return;
     setSeeding(true);
@@ -170,12 +284,25 @@ export default function ProfileScreen({ navigation }: Props) {
       }}
     >
       <View style={styles.identity}>
-        <Avatar
-          photoURL={profile?.photoURL}
-          initials={initials}
-          seed={user?.uid ?? ''}
-          size={96}
-        />
+        {/* The picture itself is the affordance. The only way to set a photo
+            used to be the "Edit profile" row further down, which nobody looks
+            for — tapping your own avatar is where everyone tries first. */}
+        <Pressable
+          onPress={() => navigation.navigate('EditProfile')}
+          accessibilityRole="button"
+          accessibilityLabel="Change profile photo"
+          hitSlop={8}
+        >
+          <Avatar
+            photoURL={profile?.photoURL}
+            initials={initials}
+            seed={user?.uid ?? ''}
+            size={96}
+          />
+          <View style={styles.avatarEditBadge}>
+            <Ionicons name="camera" size={16} color={colors.onPrimary} />
+          </View>
+        </Pressable>
         <Text style={styles.name}>{displayName}</Text>
         {email ? <Text style={styles.email}>{email}</Text> : null}
         <View style={[styles.tierBadge, isPro && styles.tierBadgePro]}>
@@ -280,7 +407,105 @@ export default function ProfileScreen({ navigation }: Props) {
             </View>
           </View>
         </View>
+
+        <View style={styles.divider} />
+
+        {/* Device-local. Follows the OS Reduce Motion setting until changed here. */}
+        <Pressable
+          style={styles.row}
+          onPress={() => setHideSwipeAnimations(!hideSwipeAnimations)}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: hideSwipeAnimations }}
+          accessibilityLabel="Hide swipe animations"
+          accessibilityHint={swipeAnimationsSubtitle}
+        >
+          <Ionicons name="sparkles-outline" size={22} color={colors.primary} />
+          <View style={styles.rowBody}>
+            <Text style={styles.rowTitle}>Hide swipe animations</Text>
+            <Text style={styles.rowSubtitle}>{swipeAnimationsSubtitle}</Text>
+          </View>
+          <View style={[styles.toggle, hideSwipeAnimations && styles.toggleOn]}>
+            <View style={[styles.knob, hideSwipeAnimations && styles.knobOn]} />
+          </View>
+        </Pressable>
+
+        <View style={styles.divider} />
+
+        <Pressable style={styles.row} onPress={() => rootNavigation.navigate('TutorialReplay')}>
+          <Ionicons name="play-circle-outline" size={22} color={colors.primary} />
+          <View style={styles.rowBody}>
+            <Text style={styles.rowTitle}>Replay tutorial</Text>
+            <Text style={styles.rowSubtitle}>The quick tour of how BarHop works</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
+        </Pressable>
       </View>
+
+      {/* What the deck has learned from your swipes (plan 1e). Hidden until
+          the taste store has loaded, since the reset gate needs its resetAt. */}
+      {tasteDoc && (
+        <View style={styles.section}>
+          {tasteDoc.learning ? (
+            <>
+              <Pressable style={styles.row} onPress={handleResetTaste} accessibilityRole="button">
+                <Ionicons name="refresh-outline" size={22} color={colors.primary} />
+                <View style={styles.rowBody}>
+                  <Text style={styles.rowTitle}>Reset my taste</Text>
+                  <Text style={styles.rowSubtitle}>{resetSubtitle}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
+              </Pressable>
+
+              <View style={styles.divider} />
+
+              <Pressable style={styles.row} onPress={handleDeleteTaste} accessibilityRole="button">
+                <Ionicons name="trash-outline" size={22} color={colors.nope} />
+                <View style={styles.rowBody}>
+                  <Text style={styles.rowTitle}>Delete my taste data</Text>
+                  <Text style={styles.rowSubtitle}>Wipes what BarHop learned and pauses learning</Text>
+                </View>
+              </Pressable>
+            </>
+          ) : (
+            <Pressable style={styles.row} onPress={handleEnableLearning} accessibilityRole="button">
+              <Ionicons name="bulb-outline" size={22} color={colors.primary} />
+              <View style={styles.rowBody}>
+                <Text style={styles.rowTitle}>Turn learning back on</Text>
+                <Text style={styles.rowSubtitle}>{resetSubtitle}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
+            </Pressable>
+          )}
+
+          {tasteDoc.lgbtq?.consent === 'granted' && (
+            <>
+              <View style={styles.divider} />
+              <Pressable style={styles.row} onPress={handleStopLgbtqSync} accessibilityRole="button">
+                <Ionicons name="cloud-offline-outline" size={22} color={colors.primary} />
+                <View style={styles.rowBody}>
+                  <Text style={styles.rowTitle}>Stop syncing LGBTQ+ signal</Text>
+                  <Text style={styles.rowSubtitle}>Keep it on this phone only</Text>
+                </View>
+              </Pressable>
+            </>
+          )}
+
+          <View style={styles.divider} />
+
+          <Pressable
+            style={styles.row}
+            onPress={() => Linking.openURL(PRIVACY_URL)}
+            accessibilityRole="link"
+          >
+            <Ionicons name="shield-checkmark-outline" size={22} color={colors.primary} />
+            <View style={styles.rowBody}>
+              <Text style={styles.rowTitle}>How BarHop uses your data</Text>
+              <Text style={styles.rowSubtitle}>Privacy policy</Text>
+            </View>
+            <Ionicons name="open-outline" size={18} color={colors.textFaint} />
+          </Pressable>
+        </View>
+      )}
 
       <View style={styles.section}>
         <Pressable style={styles.row} onPress={handleSignOut}>
@@ -318,6 +543,13 @@ export default function ProfileScreen({ navigation }: Props) {
     </ScrollView>
 
     <RedeemCodeModal visible={redeemVisible} onClose={() => setRedeemVisible(false)} />
+    <ProUpsellModal
+      visible={tasteUpsell.visible}
+      title="Start fresh any time with Pro"
+      message={tasteUpsell.message}
+      onClose={() => setTasteUpsell((u) => ({ ...u, visible: false }))}
+      source="taste-reset"
+    />
     </>
   );
 }
@@ -325,6 +557,19 @@ export default function ProfileScreen({ navigation }: Props) {
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
+    avatarEditBadge: {
+      position: 'absolute',
+      right: -2,
+      bottom: -2,
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      backgroundColor: colors.primary,
+      borderWidth: 2,
+      borderColor: colors.background,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     identity: { alignItems: 'center', marginBottom: 32 },
     name: { color: colors.text, fontSize: 24, fontWeight: '800', marginTop: 14 },
     email: { color: colors.textMuted, fontSize: 14, marginTop: 4 },
@@ -369,7 +614,7 @@ const createStyles = (colors: ThemeColors) =>
       borderRadius: 999,
       borderWidth: 1,
       borderColor: colors.border,
-      backgroundColor: colors.surfaceLight,
+      backgroundColor: colors.surface,
       paddingHorizontal: 14,
       paddingVertical: 6,
     },
@@ -379,6 +624,21 @@ const createStyles = (colors: ThemeColors) =>
     },
     themePillText: { color: colors.textMuted, fontSize: 13, fontWeight: '600' },
     themePillTextActive: { color: colors.text },
+
+    // Same pill-and-knob switch as FriendsScreen's "Match with friends".
+    toggle: {
+      width: 44,
+      height: 26,
+      borderRadius: 13,
+      backgroundColor: colors.surfaceLight,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 2,
+      justifyContent: 'center',
+    },
+    toggleOn: { backgroundColor: colors.chipActiveBg, borderColor: colors.like },
+    knob: { width: 20, height: 20, borderRadius: 10, backgroundColor: colors.textFaint },
+    knobOn: { backgroundColor: colors.like, alignSelf: 'flex-end' },
 
     version: {
       color: colors.textFaint,

@@ -239,21 +239,25 @@ export async function propagateSnapshotToFriendships(
 
 // ── Shared likes ────────────────────────────────────────────────────────────
 
-/** Live view of a friend's shared likes. Denied unless the friendship is accepted. */
+/**
+ * Live view of a friend's shared likes. Denied unless the friendship is accepted.
+ * nameInChips: they acknowledged the friend-naming notice.
+ */
 export function listenToUserLikes(
   uid: string,
-  callback: (venueIds: string[]) => void
+  callback: (venueIds: string[], nameInChips: boolean) => void
 ): Unsubscribe {
   return onSnapshot(
     doc(db, 'userLikes', uid),
     (snapshot) => {
-      callback(snapshot.exists() ? ((snapshot.data() as UserLikes).venueIds ?? []) : []);
+      const data = snapshot.exists() ? (snapshot.data() as UserLikes) : null;
+      callback(data?.venueIds ?? [], data?.nameInChips === true);
     },
     (error) => {
       // A permission-denied here is normal and transient: the friendship may
       // have just been removed, or the listener raced the accept write.
       console.warn('[friendService] likes listener failed:', error);
-      callback([]);
+      callback([], false);
     }
   );
 }
@@ -275,6 +279,11 @@ export async function setSharedLike(
     },
     { merge: true }
   );
+}
+
+/** Friends who also share may see my first name in their chips (naming notice / opt-in). */
+export async function setNameInChips(uid: string): Promise<void> {
+  await setDoc(doc(db, 'userLikes', uid), { nameInChips: true }, { merge: true });
 }
 
 /** Clears everything shared — used when social discovery is switched off. */

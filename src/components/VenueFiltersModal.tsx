@@ -12,7 +12,7 @@ import ChipSelect from './form/ChipSelect';
 import ProUpsellModal from './ProUpsellModal';
 import { useConsumerSubscription } from '../hooks/useConsumerSubscription';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-import type { ThemeColors } from '../theme/colors';
+import { inkScrim, type ThemeColors } from '../theme/colors';
 import {
   DIETARY_OPTIONS,
   DISTANCE_OPTIONS,
@@ -238,7 +238,7 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     backdrop: {
       flex: 1,
-      backgroundColor: 'rgba(10, 5, 8, 0.55)',
+      backgroundColor: inkScrim(0.55),
       justifyContent: 'flex-end',
     },
     sheet: {
@@ -274,7 +274,7 @@ const createStyles = (colors: ThemeColors) =>
 
     lockOverlay: {
       ...StyleSheet.absoluteFillObject,
-      backgroundColor: 'rgba(10, 5, 8, 0.35)',
+      backgroundColor: inkScrim(0.35),
       borderRadius: 16,
       alignItems: 'center',
       justifyContent: 'center',

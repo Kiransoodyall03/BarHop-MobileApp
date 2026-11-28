@@ -33,7 +33,7 @@ import { fetchLikedVenueIds, fetchVenuesByIds } from '../services/venueService';
 import { estimateTravel } from '../utils/geo';
 import { openInMaps, openInUber } from '../utils/deepLinks';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-import type { ThemeColors } from '../theme/colors';
+import { inkScrim, type ThemeColors } from '../theme/colors';
 import type { Itinerary, ItineraryStop, VenueWithId } from '../types';
 
 // Fallback map center: Johannesburg CBD (launch market).
@@ -675,7 +675,7 @@ const createStyles = (colors: ThemeColors) =>
 
     pickerBackdrop: {
       flex: 1,
-      backgroundColor: 'rgba(10, 5, 8, 0.55)',
+      backgroundColor: inkScrim(0.55),
       justifyContent: 'flex-end',
     },
     pickerSheet: {

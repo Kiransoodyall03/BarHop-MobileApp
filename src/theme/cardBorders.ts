@@ -210,8 +210,9 @@ export const CARD_BORDERS: CardBorder[] = [
     description: 'Clean dark card',
     kind: 'card',
     minTier: 'starter',
-    // Matches the card's own hairline, so "default" is not a special case in
-    // the renderer — it is simply a border with no glow.
+    // The one theme-driven ring: VenueCard draws the `default` hairline in the
+    // theme's colors.border, not this value (a published catalog entry for
+    // `default` replaces this built-in anyway). Kept equal to the webapp twin.
     ring: { width: 1, color: '#362A3D' },
     glow: null,
     gradient: null,

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,6 +10,11 @@ import FriendMatchesScreen from '../screens/FriendMatchesScreen';
 import ProfileScreen from '../screens/profile/ProfileScreen';
 import EditProfileScreen from '../screens/profile/EditProfileScreen';
 import { useTheme } from '../theme/ThemeContext';
+import { useAuth } from '../context/AuthContext';
+import { tasteStore } from '../services/tasteStore';
+import { loadDeckConfig } from '../services/deckConfigService';
+import { loadPopularity } from '../services/popularityService';
+import OneTimeNotices from '../components/notices/OneTimeNotices';
 
 export type MainTabsParamList = {
   Discover: undefined;
@@ -97,7 +102,21 @@ function FriendsStackNavigator() {
 
 export default function MainTabs() {
   const { colors } = useTheme();
+  const uid = useAuth().user?.uid ?? null;
+
+  // The taste store follows the signed-in user; the deck's remote config and
+  // popularity scores warm up here so the first deck build has them.
+  useEffect(() => {
+    tasteStore.start(uid);
+    if (uid) {
+      loadDeckConfig().catch((error) => console.warn('[MainTabs] deck config load failed:', error));
+      loadPopularity().catch((error) => console.warn('[MainTabs] popularity load failed:', error));
+    }
+    return () => tasteStore.start(null);
+  }, [uid]);
+
   return (
+    <>
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
@@ -135,5 +154,7 @@ export default function MainTabs() {
         options={{ title: 'Profile' }}
       />
     </Tab.Navigator>
+    <OneTimeNotices />
+    </>
   );
 }

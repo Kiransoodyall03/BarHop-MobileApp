@@ -1,15 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
-import { useNavigation } from '@react-navigation/native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import BarHopLogo from '../components/BarHopLogo';
@@ -19,18 +20,20 @@ import VenueDetailsSheet from '../components/VenueDetailsSheet';
 import VenueFiltersModal from '../components/VenueFiltersModal';
 import ProUpsellModal from '../components/ProUpsellModal';
 import SquadSwitcherSheet from '../components/SquadSwitcherSheet';
-import OutOfSwipesModal, { SWIPES_PER_REWARD } from '../ads/OutOfSwipesModal';
-import { injectAdCards } from '../ads/injectAds';
+import TuneDeckSheet from '../components/TuneDeckSheet';
+import LgbtqConsentSheet from '../components/LgbtqConsentSheet';
+import DeckBanner from '../components/DeckBanner';
+import DeckDebugOverlay from '../components/DeckDebugOverlay';
+import OutOfSwipesModal, {
+  rollFreeSwipeBudget,
+  SWIPES_PER_REWARD,
+} from '../ads/OutOfSwipesModal';
 import { useAuth } from '../context/AuthContext';
 import { useSquad } from '../context/SquadContext';
 import { useFriends } from '../context/FriendsContext';
 import { useAreaSelection } from '../context/AreaSelectionContext';
 import { useConsumerSubscription } from '../hooks/useConsumerSubscription';
-import {
-  fetchDeckVenues,
-  fetchSquadDeckVenues,
-  fetchSwipedVenueIds,
-} from '../services/venueService';
+import { useDeckSession } from '../hooks/useDeckSession';
 import {
   recordSwipe,
   recordVenueClickThrough,
@@ -38,13 +41,17 @@ import {
   undoSwipeRecord,
 } from '../services/swipeService';
 import {
-  ensureDeckDistricts,
+  addSquadSeen,
   recordSquadSwipe,
   removeSquadLike,
+  removeSquadSeen,
   updateSquadFilters,
 } from '../services/squadService';
+import { tasteStore } from '../services/tasteStore';
+import { useDeckConfig } from '../services/deckConfigService';
+import { VIBE_MODES } from '../deck/vocab';
+import type { SessionDebug, VibeMode } from '../deck/types';
 import {
-  applyProFilters,
   countActiveFilters,
   normalizeFilters,
   sanitizeFiltersForTier,
@@ -62,10 +69,9 @@ import type { RootStackParamList } from '../navigation/AppNavigator';
 
 // Clearance between the deck's bottom edge and the action buttons row.
 const ACTION_BUTTON_CLEARANCE = 86;
-
-// Free-tier session budget. Venue swipes decrement it (solo AND squad);
-// ad-card dismissals never do. Resets on app restart. Pro/Elite: unlimited.
-const FREE_SWIPES_PER_SESSION = 15;
+// Extra clearance while the "N left" pill sits above the action buttons. It
+// lives there, not in the header, so the header fits a 360 dp screen.
+const SWIPES_PILL_SPACE = 32;
 
 export default function SwipeScreen() {
   const { user, profile } = useAuth();
@@ -73,25 +79,26 @@ export default function SwipeScreen() {
   const { announceLike } = useFriends();
   const { selectedDistrictIds, hasManualAreas } = useAreaSelection();
   const {
-    showAds,
     hasUnlimitedSwipes,
     hasAdvancedFilters,
     canRewind,
     hasAreaSelector,
+    canTuneDeck,
     upgradeCtaLabel,
   } = useConsumerSubscription();
+  const deckConfig = useDeckConfig();
   // The area picker lives on the ROOT stack (like the Paywall), so it needs
   // root typing rather than this tab's navigation prop.
   const rootNavigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
+  // A smaller logo below 400 dp keeps the header on one line at 360 dp (squad pill + 3 buttons).
+  const logoWidth = useWindowDimensions().width < 400 ? 88 : 104;
   const tabBarHeight = useBottomTabBarHeight();
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
   const deckRef = useRef<SwipeDeckHandle>(null);
 
-  const [deck, setDeck] = useState<DeckItem[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [allSwiped, setAllSwiped] = useState(false);
   // Swipe-up "About this place" sheet.
   const [detailsVenue, setDetailsVenue] = useState<VenueWithId | null>(null);
   const warnedWriteFailure = useRef(false);
@@ -99,23 +106,21 @@ export default function SwipeScreen() {
   // ── Deck filters ───────────────────────────────────────────────────────────
   // Solo: personal/local. Squad: the HOST's filters stored on the squad doc,
   // inherited live by every member so decks stay identical for consensus.
-  const [soloFilters, setSoloFilters] = useState<VenueFilters>(EMPTY_FILTERS);
+  //
+  // The solo dietary filter starts from the user's saved profile preference.
+  // After that it's fully editable (edits and clears stick), so it's a
+  // starting point, not a lock. Squad decks use the host's filters.
+  const [soloFilters, setSoloFilters] = useState<VenueFilters>(() => {
+    const prefs = profile?.dietaryPreferences;
+    return prefs && prefs.length > 0 ? { ...EMPTY_FILTERS, dietary: prefs } : EMPTY_FILTERS;
+  });
   const [filtersVisible, setFiltersVisible] = useState(false);
   const [switcherVisible, setSwitcherVisible] = useState(false);
-
-  // Pre-fill the solo deck's dietary filter from the user's saved profile
-  // preference — ONCE, and only if they haven't already set a dietary filter
-  // this session. After that it's fully editable (edits and clears stick), so
-  // it's a starting point, not a lock. Squad decks use the host's filters.
-  const seededDietary = useRef(false);
-  useEffect(() => {
-    if (seededDietary.current) return;
-    const prefs = profile?.dietaryPreferences;
-    if (prefs && prefs.length > 0) {
-      seededDietary.current = true;
-      setSoloFilters((f) => (f.dietary.length ? f : { ...f, dietary: prefs }));
-    }
-  }, [profile?.dietaryPreferences]);
+  const [tuneVisible, setTuneVisible] = useState(false);
+  const [consentVisible, setConsentVisible] = useState(false);
+  const [debugInfo, setDebugInfo] = useState<{ debug: SessionDebug | null; flushMs: number | null } | null>(
+    null
+  );
 
   // Squad filters are NEVER sanitized: every member must apply the identical
   // host-set filters or their decks diverge and consensus matching breaks. Solo
@@ -123,30 +128,29 @@ export default function SwipeScreen() {
   const activeFilters = isInSquad
     ? normalizeFilters(squad?.filters)
     : sanitizeFiltersForTier(soloFilters, hasAdvancedFilters);
-  // Reload key: changes ONLY when the applied filters change (a squad's likes
-  // updates must not churn the deck).
-  const filtersKey = useMemo(() => JSON.stringify(activeFilters), [activeFilters]);
-  const locationKey = profile?.location
-    ? `${profile.location.latitude},${profile.location.longitude}`
-    : 'none';
-  // Sorted so a reordered-but-identical array doesn't churn the deck. A plain
-  // string, not the array itself — that has a fresh identity on every likes
-  // snapshot and would reload the deck on every squad swipe.
-  const deckDistrictsKey = useMemo(
-    () => [...(squad?.deckDistrictIds ?? [])].sort().join(','),
-    [squad?.deckDistrictIds]
-  );
-  // Manual area picks reshape the solo deck the same way filters do, so they
-  // get the same sorted-primitive treatment to avoid churning on re-renders.
-  const manualDistrictsKey = useMemo(
-    () => [...selectedDistrictIds].sort().join(','),
-    [selectedDistrictIds]
-  );
 
+  // The deck: fetching, ranking, live re-ranks and rebuilds all live in the hook.
   // ── Free-tier swipe budget + rewarded gateway ─────────────────────────────
-  const [remainingSwipes, setRemainingSwipes] = useState(FREE_SWIPES_PER_SESSION);
+  // Venue swipes decrement it (solo AND squad); ad-card dismissals never do.
+  // Pro: unlimited. The budget and the per-ad reward both live in
+  // OutOfSwipesModal, which is where a free user meets the limit.
+  //
+  // Rolled via a lazy initializer, so the 45–55 draw happens ONCE when the tab
+  // first mounts. Passing rollFreeSwipeBudget() instead would re-roll on every
+  // render and hand the user a different budget mid-session.
+  const [remainingSwipes, setRemainingSwipes] = useState(rollFreeSwipeBudget);
   const [swipesModalVisible, setSwipesModalVisible] = useState(false);
   const outOfSwipes = !hasUnlimitedSwipes && remainingSwipes <= 0;
+
+  // Match celebration state — driven by the squad listener so EVERY member's
+  // device fires the modal, not just the final swiper's.
+  const [matchVenue, setMatchVenue] = useState<VenueWithId | null>(null);
+  // Dwell pauses while an overlay or sheet covers the top card.
+  const deck = useDeckSession({
+    filters: activeFilters,
+    focused: isFocused,
+    paused: outOfSwipes || !!matchVenue || tuneVisible || filtersVisible || consentVisible,
+  });
 
   useEffect(() => {
     if (!hasUnlimitedSwipes && remainingSwipes === 0) setSwipesModalVisible(true);
@@ -158,11 +162,15 @@ export default function SwipeScreen() {
     direction: SwipeDirection;
     inSquad: boolean;
   } | null>(null);
-  const [upsell, setUpsell] = useState<{ title: string; message: string } | null>(null);
+  const [upsell, setUpsell] = useState<{ title: string; message: string; source: string } | null>(
+    null
+  );
 
-  // Match celebration state — driven by the squad listener so EVERY member's
-  // device fires the modal, not just the final swiper's.
-  const [matchVenue, setMatchVenue] = useState<VenueWithId | null>(null);
+  // A new deck (rebuild) has nothing to rewind into.
+  useEffect(() => {
+    setLastSwiped(null);
+  }, [deck.deckKey]);
+
   // Set only for SOLO friend matches, where the headcount is me + the friends
   // who already liked it rather than the squad's size.
   const [friendMatchCount, setFriendMatchCount] = useState(0);
@@ -170,98 +178,17 @@ export default function SwipeScreen() {
   // this, swiping up on the same card repeatedly inflates the owner's "Profile
   // Expansions" KPI into meaninglessness.
   const countedClickThroughsRef = useRef<Set<string>>(new Set());
+  // Venues whose friend-match celebration has already fired this session. A
+  // rewind followed by a second right-swipe on the same venue would otherwise
+  // replay the modal and re-push every friend who matched on the first one.
+  const announcedLikesRef = useRef<Set<string>>(new Set());
   const seenMatchesRef = useRef<Set<string>>(new Set());
   const seededSquadRef = useRef<string | null>(null);
 
-  // Guards against a slow response painting over a newer one: switching squads
-  // A→B→A fires three overlapping loads and they can settle out of order.
-  const loadSeqRef = useRef(0);
-
-  const loadDeck = useCallback(async () => {
-    if (!user) return;
-    const seq = ++loadSeqRef.current;
-    const isCurrent = () => seq === loadSeqRef.current;
-
-    setDeck(null);
-    setLoadError(null);
-    setAllSwiped(false);
-    setLastSwiped(null);
-    try {
-      let venues: VenueWithId[];
-      if (isInSquad) {
-        // Squad mode: ONE identical deck for every member — personal swipe
-        // history deliberately does not apply.
-        //
-        // The deck is the union of every member's nearby districts (stored on
-        // the squad doc) plus published venues, so it is the culmination of all
-        // members' solo stacks. Read from the shared doc, never recomputed from
-        // this viewer's location: consensus matching needs identical decks, and
-        // a card one member never saw can never match.
-        venues = await fetchSquadDeckVenues(squad?.deckDistrictIds ?? []);
-      } else {
-        const [allVenues, swipedIds] = await Promise.all([
-          fetchDeckVenues(
-            profile?.location ?? null,
-            hasManualAreas ? selectedDistrictIds : null
-          ),
-          fetchSwipedVenueIds(user.uid),
-        ]);
-        // Solo mode: never show a card the user has already swiped on.
-        venues = allVenues.filter((venue) => !swipedIds.has(venue.id));
-      }
-      // Distance is the ONE filter that depends on the viewer's own location,
-      // so in a squad it stays off. The squad deck spans every member's
-      // districts, so there is no single origin to measure from — and measuring
-      // from each member's own location would filter the shared deck
-      // differently per member, which is exactly the consensus break the union
-      // above exists to avoid. Genre/dress/cover are venue properties,
-      // identical for everyone, so they still apply.
-      //
-      // Manual area picks bypass it for the same reason from the other
-      // direction: the whole point is to swipe somewhere you AREN'T, so
-      // measuring from where you're standing would empty the deck.
-      const filterLocation =
-        isInSquad || hasManualAreas ? null : profile?.location ?? null;
-      const filtered = applyProFilters(
-        venues,
-        JSON.parse(filtersKey) as VenueFilters,
-        filterLocation
-      );
-      if (!isCurrent()) return;
-      // Ads: skipped entirely for Pro (showAds false) and in Expo Go.
-      setDeck(injectAdCards(filtered, 8, showAds));
-    } catch (error) {
-      console.warn('[SwipeScreen] failed to load venues:', error);
-      if (!isCurrent()) return;
-      setLoadError('Could not load venues. Check your connection and try again.');
-    }
-
-    // Contribute this member's districts to the shared squad deck if they
-    // aren't already there. Fire-and-forget AFTER the deck paints: it backfills
-    // squads created before deckDistrictIds existed, and picks up a member who
-    // has moved. A no-op write in the steady state, and the listener reloads
-    // the deck when it does land.
-    if (isInSquad && squadId && isCurrent()) {
-      void ensureDeckDistricts(squadId, squad?.deckDistrictIds, profile?.location ?? null);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    user,
-    isInSquad,
-    squadId,
-    deckDistrictsKey,
-    filtersKey,
-    showAds,
-    locationKey,
-    manualDistrictsKey,
-  ]);
-
-  useEffect(() => {
-    loadDeck();
-  }, [loadDeck]);
-
   // Watch for freshly-completed consensus. The first snapshot of a squad seeds
-  // the seen-set so pre-existing matches don't replay after an app restart.
+  // the seen-set so pre-existing matches don't replay after an app restart
+  // (and never anchor the next-stop lean).
+  const { venueById, anchorMatch } = deck;
   useEffect(() => {
     if (!squadId || !squad) {
       seededSquadRef.current = null;
@@ -276,26 +203,28 @@ export default function SwipeScreen() {
     const fresh = matchedVenueIds.find((id) => !seenMatchesRef.current.has(id));
     if (fresh) {
       matchedVenueIds.forEach((id) => seenMatchesRef.current.add(id));
-      const matchedItem = deck?.find(
-        (item): item is Extract<DeckItem, { kind: 'venue' }> =>
-          item.kind === 'venue' && item.venue.id === fresh
-      );
-      if (matchedItem) setMatchVenue(matchedItem.venue);
+      // The raw fetched list, so a match on a card filtered out here still finds its venue.
+      const venue = venueById(fresh);
+      if (venue) setMatchVenue(venue);
+      anchorMatch(fresh);
     }
-  }, [squadId, squad, matchedVenueIds, deck]);
+  }, [squadId, squad, matchedVenueIds, venueById, anchorMatch]);
 
   // Opening the details sheet IS the "profile expansion" the B2B dashboard
   // reports. Counted once per venue per session, and never allowed to block the
   // sheet from opening.
-  const openVenueDetails = useCallback((venue: VenueWithId) => {
+  function openVenueDetails(venue: VenueWithId) {
     setDetailsVenue(venue);
+    deck.openDetails(venue);
     if (countedClickThroughsRef.current.has(venue.id)) return;
     countedClickThroughsRef.current.add(venue.id);
     void recordVenueClickThrough(venue.id);
-  }, []);
+  }
 
+  const deckOnSwiped = deck.onSwiped;
   const handleSwiped = useCallback(
-    (item: DeckItem, direction: SwipeDirection) => {
+    (item: DeckItem, direction: SwipeDirection, index: number) => {
+      const outcome = deckOnSwiped(item, direction, index);
       // Ad cards: dismissal only. No Firestore writes, no ad SDK interaction,
       // and it never costs the user a swipe.
       if (item.kind === 'ad') return;
@@ -326,6 +255,8 @@ export default function SwipeScreen() {
           // The listener effect above raises the match modal for everyone.
           recordSquadSwipe(squadId, venue.id, user.uid).catch(onWriteError);
         }
+        // Separate, never awaited before or batched with the writes above.
+        addSquadSeen(user.uid, squadId, venue.id);
       } else {
         // Solo right-swipes feed friend matching, but ONLY under the explicit
         // opt-in. Squad swipes never do (see the branch above): a group
@@ -334,12 +265,16 @@ export default function SwipeScreen() {
           user.uid,
           venue.id,
           direction,
-          profile?.socialDiscoveryEnabled === true
+          profile?.socialDiscoveryEnabled === true,
+          outcome?.write ?? undefined
         ).catch(onWriteError);
 
         // Friends who already liked this venue match instantly — no server
-        // round-trip, since their likes are already in memory here.
-        if (direction === 'right') {
+        // round-trip, since their likes are already in memory here. Announced
+        // at most once per venue per session; a re-like after a rewind must
+        // not re-notify friends who were already told.
+        if (direction === 'right' && !announcedLikesRef.current.has(venue.id)) {
+          announcedLikesRef.current.add(venue.id);
           const matchedFriends = announceLike(venue.id, venue.name);
           if (matchedFriends.length > 0) {
             setFriendMatchCount(matchedFriends.length + 1);
@@ -354,6 +289,7 @@ export default function SwipeScreen() {
       }
     },
     [
+      deckOnSwiped,
       user,
       isInSquad,
       squadId,
@@ -369,11 +305,14 @@ export default function SwipeScreen() {
       setUpsell({
         title: 'Rewind that swipe',
         message: 'Accidental left-swipe? Pro members get unlimited do-overs.',
+        source: 'rewind',
       });
       return;
     }
-    if (!deckRef.current?.rewind()) return;
-    setAllSwiped(false); // rewinding out of an exhausted deck revives it
+    // 0 is a valid target (the first card), so compare with null.
+    const target = deckRef.current?.rewind();
+    if (target == null) return;
+    const outcome = deck.rewind(target);
 
     // Undo the swipe's side-effects (venue analytics deliberately stay).
     const { venue, direction, inSquad } = lastSwiped;
@@ -384,8 +323,11 @@ export default function SwipeScreen() {
             console.warn('[SwipeScreen] failed to undo squad like:', error)
           );
         }
+        removeSquadSeen(user.uid, squadId, venue.id);
       } else {
-        undoSwipeRecord(user.uid, venue.id).catch((error) =>
+        // A second look writes its prior record back; a first swipe is deleted.
+        const prior = outcome?.venue?.id === venue.id ? outcome.prior : null;
+        undoSwipeRecord(user.uid, venue.id, prior).catch((error) =>
           console.warn('[SwipeScreen] failed to undo swipe record:', error)
         );
       }
@@ -399,10 +341,34 @@ export default function SwipeScreen() {
         title: 'Pick your own areas',
         message:
           'Pro members choose exactly which neighbourhoods to swipe in — perfect for planning a night across town.',
+        source: 'area-selector',
       });
       return;
     }
     rootNavigation.navigate('AreaSelector');
+  }
+
+  function handleTunePress() {
+    if (!canTuneDeck) {
+      setUpsell({
+        title: 'Tune your deck',
+        message:
+          "Tune your deck to tonight's vibe — chill drinks, dinner first, a big night and more. Pro members pick the mood.",
+        source: 'tune-deck',
+      });
+      return;
+    }
+    setTuneVisible(true);
+  }
+
+  function handleTuneSelect(mode: VibeMode | null) {
+    // The one-time consent prompt comes first, the first time LGBTQ+ is picked.
+    if (mode === 'lgbtq' && (tasteStore.get().doc?.lgbtq?.consent ?? null) === null) {
+      // iOS can't present the consent Modal while the Tune Modal is still dismissing.
+      setTimeout(() => setConsentVisible(true), 350);
+      return;
+    }
+    tasteStore.setVibe(mode);
   }
 
   function handleApplyFilters(filters: VenueFilters) {
@@ -417,14 +383,14 @@ export default function SwipeScreen() {
     }
   }
 
-  if (!deck) {
+  if (deck.loading || deck.error) {
     return (
       <View style={[styles.centered, { paddingBottom: tabBarHeight }]}>
-        {loadError ? (
+        {deck.error ? (
           <>
             <Text style={styles.emptyTitle}>Something went wrong</Text>
-            <Text style={styles.emptySubtitle}>{loadError}</Text>
-            <Pressable style={styles.retryButton} onPress={loadDeck}>
+            <Text style={styles.emptySubtitle}>{deck.error}</Text>
+            <Pressable style={styles.retryButton} onPress={deck.refresh}>
               <Text style={styles.retryButtonText}>Try Again</Text>
             </Pressable>
           </>
@@ -438,19 +404,21 @@ export default function SwipeScreen() {
     );
   }
 
-  const deckExhausted = allSwiped || deck.length === 0;
+  const deckExhausted = deck.exhausted;
   const activeFilterCount = countActiveFilters(activeFilters);
+  const showSwipesPill = !hasUnlimitedSwipes && remainingSwipes <= 5 && !outOfSwipes && !deckExhausted;
 
   return (
     <View style={styles.container}>
       <View style={[styles.header, { top: insets.top + 8 }]}>
-        <BarHopLogo width={104} />
+        {/* Dev builds: long-press the logo for the "why this card" overlay. */}
+        <Pressable
+          disabled={!__DEV__}
+          onLongPress={() => setDebugInfo({ debug: deck.debug(), flushMs: deck.flushMs() })}
+        >
+          <BarHopLogo width={logoWidth} />
+        </Pressable>
         <View style={styles.headerPills}>
-          {!hasUnlimitedSwipes && remainingSwipes <= 5 && (
-            <View style={[styles.pill, outOfSwipes && styles.pillAlert]}>
-              <Text style={styles.pillText}>🔥 {remainingSwipes} left</Text>
-            </View>
-          )}
           {/* Solo/squad switcher. Hidden entirely for users with no squads —
               there is nothing to switch between, and solo is the only mode. */}
           {mySquads.length > 0 && (
@@ -484,6 +452,19 @@ export default function SwipeScreen() {
               )}
             </Pressable>
           )}
+          {/* Tune my deck — Pro. Only reorders the deck, so it is safe in squads too. */}
+          <Pressable
+            style={styles.filterButton}
+            onPress={handleTunePress}
+            accessibilityRole="button"
+            accessibilityLabel="Tune my deck"
+          >
+            <Ionicons
+              name="color-wand-outline"
+              size={18}
+              color={deck.vibe ? colors.primary : colors.text}
+            />
+          </Pressable>
           <Pressable style={styles.filterButton} onPress={() => setFiltersVisible(true)}>
             <Ionicons name="options-outline" size={18} color={colors.text} />
             {activeFilterCount > 0 && (
@@ -496,29 +477,41 @@ export default function SwipeScreen() {
       </View>
 
       {/*
-        The deck is ALWAYS mounted (below the loading guard) so it keeps its
-        internal card position. The out-of-swipes and exhausted states render as
-        overlays ON TOP — a full-cover View that captures touches, freezing the
-        deck without unmounting it. Previously the out-of-swipes case swapped the
-        whole deck out; remounting after the rewarded ad reset the position to 0
-        and replayed already-swiped cards.
+        The deck stays mounted (below the loading guard) for the life of a deck
+        key, so it keeps its internal card position. The out-of-swipes and
+        exhausted states render as overlays ON TOP — a full-cover View that
+        captures touches, freezing the deck without unmounting it. Previously the
+        out-of-swipes case swapped the whole deck out; remounting after the
+        rewarded ad reset the position to 0 and replayed already-swiped cards.
       */}
       <View
         style={[
-          styles.deckArea,
+          styles.deckColumn,
           {
             marginTop: insets.top + 52,
-            marginBottom: tabBarHeight + ACTION_BUTTON_CLEARANCE,
+            marginBottom:
+              tabBarHeight + ACTION_BUTTON_CLEARANCE + (showSwipesPill ? SWIPES_PILL_SPACE : 0),
           },
         ]}
       >
-        <SwipeDeck
-          ref={deckRef}
-          items={deck}
-          onSwiped={handleSwiped}
-          onDeckEmpty={() => setAllSwiped(true)}
-          onSwipeUp={openVenueDetails}
-        />
+        {deck.banner && (
+          <DeckBanner
+            banner={deck.banner}
+            onUseLocation={deck.requestLocation}
+            onPickAreas={() => rootNavigation.navigate('AreaSelector')}
+          />
+        )}
+        <View style={styles.deckArea}>
+          <SwipeDeck
+            key={deck.deckKey}
+            ref={deckRef}
+            items={deck.items}
+            onSwiped={handleSwiped}
+            onSwipeUp={openVenueDetails}
+            onGestureSignal={deck.onGestureSignal}
+            onMediaTap={deck.onMediaTap}
+          />
+        </View>
       </View>
 
       {outOfSwipes ? (
@@ -551,7 +544,7 @@ export default function SwipeScreen() {
                   ? 'Your squad has seen every spot in town. Fingers crossed a match landed.'
                   : "You've seen every spot in town. Check back soon — new venues join BarHop all the time."}
           </Text>
-          <Pressable style={styles.retryButton} onPress={loadDeck}>
+          <Pressable style={styles.retryButton} onPress={deck.refresh}>
             <Text style={styles.retryButtonText}>Refresh</Text>
           </Pressable>
           {lastSwiped && (
@@ -562,35 +555,51 @@ export default function SwipeScreen() {
           )}
         </View>
       ) : (
-        <View style={[styles.actions, { bottom: tabBarHeight + 12 }]}>
-          {/* Pro Rewind — gold, visually distinct, disabled with no cache */}
-          <Pressable
-            style={[
-              styles.actionButton,
-              styles.actionRewind,
-              !lastSwiped && styles.actionDisabled,
-            ]}
-            onPress={handleRewind}
-            disabled={!lastSwiped}
-          >
-            <Ionicons name="arrow-undo" size={24} color={colors.accent} />
-          </Pressable>
-          <Pressable
-            style={[styles.actionButton, styles.actionNope]}
-            onPress={() => deckRef.current?.swipeLeft()}
-          >
-            <Text style={[styles.actionIcon, { color: colors.nope }]}>✕</Text>
-          </Pressable>
-          <Pressable
-            style={[styles.actionButton, styles.actionLike]}
-            onPress={() => deckRef.current?.swipeRight()}
-          >
-            <Text style={[styles.actionIcon, { color: colors.like }]}>♥</Text>
-          </Pressable>
-        </View>
+        <>
+          {showSwipesPill && (
+            <View style={[styles.swipesPillRow, { bottom: tabBarHeight + 12 + 60 + 8 }]}>
+              <View style={styles.pill}>
+                <Text style={styles.pillText}>🔥 {remainingSwipes} left</Text>
+              </View>
+            </View>
+          )}
+          <View style={[styles.actions, { bottom: tabBarHeight + 12 }]}>
+            {/* Pro Rewind — accent colour, visually distinct, disabled with no cache */}
+            <Pressable
+              style={[
+                styles.actionButton,
+                styles.actionRewind,
+                !lastSwiped && styles.actionDisabled,
+              ]}
+              onPress={handleRewind}
+              disabled={!lastSwiped}
+            >
+              <Ionicons name="arrow-undo" size={24} color={colors.accent} />
+            </Pressable>
+            <Pressable
+              style={[styles.actionButton, styles.actionNope]}
+              onPress={() => deckRef.current?.swipeLeft()}
+            >
+              <Text style={[styles.actionIcon, { color: colors.nope }]}>✕</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.actionButton, styles.actionLike]}
+              onPress={() => deckRef.current?.swipeRight()}
+            >
+              <Text style={[styles.actionIcon, { color: colors.like }]}>♥</Text>
+            </Pressable>
+          </View>
+        </>
       )}
 
-      <VenueDetailsSheet venue={detailsVenue} onClose={() => setDetailsVenue(null)} />
+      <VenueDetailsSheet
+        venue={detailsVenue}
+        onClose={() => {
+          setDetailsVenue(null);
+          deck.closeDetails();
+        }}
+        onLinkTap={deck.onLinkTap}
+      />
 
       <SquadSwitcherSheet
         visible={switcherVisible}
@@ -610,12 +619,34 @@ export default function SwipeScreen() {
         onClose={() => setFiltersVisible(false)}
       />
 
+      <TuneDeckSheet
+        visible={tuneVisible}
+        value={deck.vibe}
+        modes={VIBE_MODES.filter((m) => deckConfig.modes[m.id])}
+        onSelect={handleTuneSelect}
+        onClose={() => setTuneVisible(false)}
+      />
+
+      {/* The sheet stores the consent answer itself; the mode applies either way. */}
+      <LgbtqConsentSheet
+        visible={consentVisible}
+        onGrant={() => {
+          setConsentVisible(false);
+          tasteStore.setVibe('lgbtq');
+        }}
+        onDecline={() => {
+          setConsentVisible(false);
+          tasteStore.setVibe('lgbtq');
+        }}
+        onClose={() => setConsentVisible(false)}
+      />
+
       <ProUpsellModal
         visible={!!upsell}
         title={upsell?.title}
         message={upsell?.message}
         ctaLabel={upgradeCtaLabel}
-        source="rewind"
+        source={upsell?.source}
         onClose={() => setUpsell(null)}
       />
 
@@ -636,6 +667,15 @@ export default function SwipeScreen() {
           setFriendMatchCount(0);
         }}
       />
+
+      {__DEV__ && (
+        <DeckDebugOverlay
+          visible={!!debugInfo}
+          debug={debugInfo?.debug ?? null}
+          flushMs={debugInfo?.flushMs ?? null}
+          onClose={() => setDebugInfo(null)}
+        />
+      )}
     </View>
   );
 }
@@ -694,10 +734,12 @@ const createStyles = (colors: ThemeColors) =>
     },
     filterBadgeText: { color: colors.onPrimary, fontSize: 10, fontWeight: '800' },
 
-    deckArea: {
+    deckColumn: {
       flex: 1,
       marginHorizontal: 16,
+      gap: 8,
     },
+    deckArea: { flex: 1 },
 
     centered: {
       flex: 1,
@@ -744,6 +786,13 @@ const createStyles = (colors: ThemeColors) =>
     },
     rewindLinkText: { color: colors.accent, fontSize: 15, fontWeight: '700' },
 
+    swipesPillRow: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      zIndex: 10,
+      alignItems: 'center',
+    },
     actions: {
       position: 'absolute',
       left: 0,

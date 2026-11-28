@@ -1,22 +1,104 @@
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   arrayRemove,
   arrayUnion,
+  collection,
+  deleteField,
   doc,
+  getDocs,
   increment,
   serverTimestamp,
   setDoc,
   Timestamp,
   writeBatch,
 } from 'firebase/firestore';
-import { db } from '../firebase/config';
+import { auth, db } from '../firebase/config';
 import { isStubVenueId } from './districtService';
-import type { SwipeDirection } from '../types';
+import {
+  applyWriteToHistory,
+  historyFrom,
+  lookupHistory,
+  normalizeSwipeRecord,
+} from '../deck/records';
+import type { HistoryEntry, SwipeHistory, SwipeWrite } from '../deck/types';
+import type { SwipeDirection, SwipeRecord } from '../types';
+
+// ── Swipe history cache ──────────────────────────────────────────────────────
+// One collection read per app session (refetched on Refresh or after 6 h).
+// recordSwipe / undoSwipeRecord patch it synchronously at call time, so a deck
+// rebuilt right after a swipe already sees it.
+
+const HISTORY_TTL_MS = 6 * 60 * 60 * 1000;
+let historyCache: { uid: string; history: SwipeHistory } | null = null;
+
+// Recent local patches, replayed onto a fetch that was in flight when they
+// happened (the server snapshot may predate them). Patches are idempotent.
+let patchSeq = 0;
+const recentPatches: { seq: number; uid: string; apply: (h: SwipeHistory) => SwipeHistory }[] =
+  [];
+
+onAuthStateChanged(auth, (user) => {
+  if (historyCache && historyCache.uid !== user?.uid) historyCache = null;
+});
+
+function patchHistory(
+  uid: string,
+  venueId: string,
+  write: SwipeWrite | null,
+  prior: HistoryEntry | null
+): void {
+  const apply = (h: SwipeHistory) => applyWriteToHistory(h, venueId, write, prior);
+  recentPatches.push({ seq: ++patchSeq, uid, apply });
+  if (recentPatches.length > 50) recentPatches.shift();
+  if (historyCache?.uid === uid) historyCache = { uid, history: apply(historyCache.history) };
+}
+
+/** users/{uid}/swipedVenues as a SwipeHistory: one collection read, cached (see above). */
+export async function fetchSwipeHistory(
+  userId: string,
+  opts?: { force?: boolean }
+): Promise<SwipeHistory> {
+  const cached = historyCache?.uid === userId ? historyCache.history : null;
+  if (cached && !opts?.force && Date.now() - cached.fetchedAt < HISTORY_TTL_MS) return cached;
+
+  const startSeq = patchSeq;
+  const snapshot = await getDocs(collection(db, 'users', userId, 'swipedVenues'));
+  const entries = snapshot.docs
+    .map((d) => normalizeSwipeRecord(d.id, d.data() as SwipeRecord))
+    .filter((e): e is HistoryEntry => e !== null);
+  let history = historyFrom(entries, Date.now());
+  for (const patch of recentPatches) {
+    if (patch.seq > startSeq && patch.uid === userId) history = patch.apply(history);
+  }
+  historyCache = { uid: userId, history };
+  return history;
+}
+
+/** The cached history for the signed-in user, or null before the first fetch. */
+export function getCachedSwipeHistory(): SwipeHistory | null {
+  return historyCache?.history ?? null;
+}
+
+// SwipeWrite (epoch ms) → Firestore payload: Timestamps, deleteField() removals.
+function toFirestoreSwipe(write: SwipeWrite): Record<string, unknown> {
+  const { swipedAtMs, updatedAtMs, expiresAtMs, secondLook, ...rest } = write.set;
+  const data: Record<string, unknown> = { ...rest, updatedAt: Timestamp.fromMillis(updatedAtMs) };
+  if (swipedAtMs != null) data.swipedAt = Timestamp.fromMillis(swipedAtMs);
+  if (expiresAtMs != null) data.expiresAt = Timestamp.fromMillis(expiresAtMs);
+  if (secondLook) data.secondLook = { ...secondLook, at: Timestamp.fromMillis(secondLook.at) };
+  for (const field of write.remove) data[field] = deleteField();
+  // No ignoreUndefinedProperties here: one undefined key would fail the whole batch.
+  for (const key of Object.keys(data)) if (data[key] === undefined) delete data[key];
+  return data;
+}
 
 /**
  * Records a swipe atomically — one writeBatch, two documents:
  *
  * 1. users/{userId}/swipedVenues/{venueId} — the user's swipe history, read
- *    on app launch so the same venue card is never shown twice.
+ *    on app launch so the same venue card is never shown twice. With `write`
+ *    (records.buildSwipeWrite) it is the v2 record, set with merge; without
+ *    it, the legacy v1 doc.
  *
  * 2. venues/{venueId}/analytics/{YYYY-MM-DD} — the daily log the B2B Creator
  *    dashboard reads. Its analyticsService queries this subcollection with
@@ -41,19 +123,33 @@ export async function recordSwipe(
   userId: string,
   venueId: string,
   direction: SwipeDirection,
-  shareWithFriends = false
+  shareWithFriends = false,
+  write?: SwipeWrite
 ): Promise<void> {
   const now = new Date();
   const dayKey = localDayKey(now);
   const localMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
   const batch = writeBatch(db);
+  const swipeRef = doc(db, 'users', userId, 'swipedVenues', venueId);
 
-  batch.set(doc(db, 'users', userId, 'swipedVenues', venueId), {
-    venueId,
-    direction,
-    swipedAt: serverTimestamp(),
-  });
+  if (write) {
+    // A prior found only by placeId (a stub swiped before its owner claimed it)
+    // lives in another doc, so this doc would get no swipedAt: carry the first one over.
+    const cache = historyCache?.uid === userId ? historyCache.history : null;
+    if (write.set.swipedAtMs == null && cache && !cache.byId[venueId]) {
+      const first = lookupHistory(cache, venueId, write.set.placeId ?? null)?.swipedAt;
+      write = { ...write, set: { ...write.set, swipedAtMs: first ?? write.set.updatedAtMs } };
+    }
+    patchHistory(userId, venueId, write, null);
+    batch.set(swipeRef, toFirestoreSwipe(write), { merge: true });
+  } else {
+    batch.set(swipeRef, {
+      venueId,
+      direction,
+      swipedAt: serverTimestamp(),
+    });
+  }
 
   if (shareWithFriends && direction === 'right') {
     batch.set(
@@ -149,8 +245,9 @@ export async function recordVenueClickThrough(venueId: string): Promise<void> {
 }
 
 /**
- * Pro Rewind: deletes the personal history record for a rewound swipe so the
- * venue can be swiped on again (and reappears in future solo decks). Venue
+ * Pro Rewind: restores the personal history record to what it was before the
+ * rewound swipe (deleting it when there was none), so the venue can be swiped
+ * on again. Venue
  * analytics deliberately keep both interactions — owner metrics count
  * activity, which is standard for rewind features.
  *
@@ -159,9 +256,19 @@ export async function recordVenueClickThrough(venueId: string): Promise<void> {
  * by a since-disabled opt-in). Skipping it would strand a friend match on a
  * venue the user has taken back.
  */
-export async function undoSwipeRecord(userId: string, venueId: string): Promise<void> {
+export async function undoSwipeRecord(
+  userId: string,
+  venueId: string,
+  prior?: HistoryEntry | null
+): Promise<void> {
+  // With a prior record (a second look), write it back whole (no merge);
+  // otherwise delete. A prior from a sibling doc (same placeId) is not ours to restore.
+  const restore = prior && prior.venueId === venueId ? prior : null;
+  patchHistory(userId, venueId, null, restore);
   const batch = writeBatch(db);
-  batch.delete(doc(db, 'users', userId, 'swipedVenues', venueId));
+  const swipeRef = doc(db, 'users', userId, 'swipedVenues', venueId);
+  if (restore) batch.set(swipeRef, restore.raw);
+  else batch.delete(swipeRef);
   batch.set(
     doc(db, 'userLikes', userId),
     { venueIds: arrayRemove(venueId), updatedAt: serverTimestamp() },

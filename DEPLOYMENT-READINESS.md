@@ -27,7 +27,10 @@ documentation. Where I could not verify something it says so explicitly.
 **Note on the logo assets:** `logo-on-light.png` / `logo-on-dark.png` are derived
 from `icon.png` by script, not exported from a design source. They're correct,
 but a real vector export would have cleaner edges. Swapping the files needs no
-code change.
+code change. Both were then recoloured to the Sodium Light palette by
+`scripts/recolor-logo.py` (the Neon Sunset originals are kept as
+`assets/*.neon-sunset.png`). `icon.png` and the launcher icons still use the old
+colours, so re-deriving the logos from `icon.png` would undo the recolour.
 
 ---
 
@@ -90,6 +93,9 @@ Mobile touches six collections. **It writes to four**; `districtVenues` and
 | `swipedAt` | `serverTimestamp()` |
 
 Deleted by Pro Rewind (`undoSwipeRecord`).
+
+> Night Engine: the record becomes v2 (written with `set(merge)`), and a Pro
+> Rewind writes the prior record back, deleting only when there was none. See §6.1.
 
 ### 3.3 `venues/{venueId}/analytics/{YYYY-MM-DD}` — the B2B feed
 
@@ -274,3 +280,143 @@ venue itself. Fine as-is; just don't build copy that implies vetting.
 5. Play Console + RevenueCat; rebuild with the SDK key; test on the closed track
 
 Every functions deploy must be scoped — both repos share one project.
+
+---
+
+## Part 6 — Night Engine (personalised deck): data, rules and deploy order
+
+Spec: the Night Engine plan (Phase 0a, Phase 2, Deploy order). The app half
+degrades gracefully: on today's live rules every new read is denied or missing
+and the deck falls back to defaults (no popularity, bundled `deckConfig`,
+local-only taste, legacy squad PIN paths).
+
+### 6.1 New and changed Firestore paths
+
+| Path | Shape | Writer | Rules (deploy A) | Retention |
+|---|---|---|---|---|
+| `users/{uid}/swipedVenues/{venueId}` | v2: `venueId, direction, swipedAt, v:2, updatedAt, placeId?, cats?(≤3), genres?, creator, imgKeys(≤6), firstDirection, passCount, friendLikesAtPass?, secondLook?, expiresAt?` written with `set(merge)` | mobile | unchanged (owner only) | left swipes with `passCount < 3`: TTL `expiresAt` = latest verdict + 18 months. Likes and 3-pass records: until account deletion |
+| `users/{uid}/tasteProfile/current` | taste profile, vibe, `learning`, `resetAt`, `deletedAt`, `lgbtq` (only with consent), `expiresAt` | mobile (`tasteStore`, in a transaction) | owner only, **no admin read** | TTL `expiresAt` = `updatedAt` + 12 months; the delete-state doc has none |
+| `users/{uid}/squadSeen/{squadId}` | `{venueIds (≤3 000), updatedAt, expiresAt}` | mobile | owner only, ≤3 000 ids | TTL + 30 days |
+| `squadPins/{pin}` | `{squadId, hostId, createdAt}`, exactly these keys | mobile (host) | get when signed in; never list or update; create only for an active squad you host with that pin (`getAfter`); delete by the host | deleted when the host ends the squad |
+| `squads/{id}` | unchanged fields | mobile | create: `members == [uid]`, `isActive == true`; update: `hostId` fixed, `pin` host-only, member maps own-key only, joining needs an active squad, host end/remove paths | — |
+| `deckConfig/current` | any JSON, read through `normalizeDeckConfig` (`enabled`, weights, `modes.lgbtq`, …) | admin (console) | signed-in read, admin write | — |
+| `venuePopularity/current` | `{scores: {[placeId‖id]: 5..100 step 5}, trending: string[≤20], publishedAt}` | `publishVenuePopularity` | signed-in read, no client writes | overwritten every run |
+| `popularityState/*` | `meta` (lease, cursors), `{nightKey}` (nightly HMAC secret), `{nightKey}_{0..15}` (venue → hashed swipers) | `publishVenuePopularity` | admin read, no client access | TTL 48 h after the night starts, removed within ~24 h of that (`meta` has none) |
+| `venues/{id}` | + `ratingSource?: 'owner'`, `lgbtqFriendly?: boolean`, `publishedAt?: Timestamp` | webapp | `publishedAt` absent on create, set once to `request.time` on the publish write, then locked | — |
+| `districtVenues/{id}.venues[]` | + `hours?, rating?, ratingSource?:'foursquare', fsqPopularity?, priceTier?, lgbtqFriendly?` | `refreshDistrictVenues` | unchanged | 108 h snapshot TTL |
+| `userLikes/{uid}` | + `nameInChips?: boolean` (friend-naming notice acknowledged) | mobile | unchanged | — |
+
+Indexes (`firestore.indexes.json`): collection-group ascending on
+`swipedVenues.updatedAt` and `swipedVenues.swipedAt` (plus both collection
+orders, since a field override replaces the automatic ones); TTL on
+`expiresAt` for `swipedVenues`, `tasteProfile`, `squadSeen` and
+`popularityState`; indexing exemptions for `tasteProfile.profile`,
+`tasteProfile.lgbtq`, `squadSeen.venueIds`, `venuePopularity.scores` and
+`popularityState.venues`. The squads `(pin, isActive)` composite stays until
+deploy B.
+
+### 6.2 Files in this repo (staged; the deploys happen from the webapp repo)
+
+| File | What |
+|---|---|
+| `firestore.rules` | **Rules deploy A**: the full live ruleset plus the squad hardening, `squadPins` and the Phase 2 blocks. Safe for the 1.2.0 build |
+| `firestore.rules.deploy-b` | **Rules deploy B**: deploy A with members-only squad reads and the non-member self-join limits. Copy any later change to `firestore.rules` into it before deploying |
+| `firestore.indexes.json` | Indexes, TTL and exemptions above. Carries the webapp's own index too |
+| `cloud-functions/publishVenuePopularity.js` | New scheduled function (every 20 min, Africa/Johannesburg). Param `POPULARITY_MIN_DISTINCT_SWIPERS` (default 5, never below 3) |
+| `cloud-functions/refreshDistrictVenues.js` | Enrichment behind `FSQ_ENRICH_STUBS`, `FSQ_ENRICH_VERIFIED_FOR` (must equal the file's `PLACES_API_VERSION`) and the `FSQ_ENRICH_CANARY` district list; LGBTQ+ markers set `lgbtqFriendly`; `gay bar → bar`, `gay club → club` |
+| `scripts/admin/backfillSquadPins.js` | Creates missing `squadPins` docs; re-PINs a squad whose PIN another active squad holds. Dry run by default, `--confirm` writes |
+| `scripts/admin/backfillSwipeExpiresAt.js` | `expiresAt` = swipe time + 18 months on existing left-swipe records. Dry run by default |
+| `scripts/admin/reportVenuesWithoutCoords.js` | Read-only list of published venues with no coordinates (and which ones borrow a stub's) |
+| `scripts/admin/check-rules.js` | Real-query rules checks with the installed JS SDK against the local emulators (`node scripts/admin/check-rules.js` for A, `… b` for B). Needs Java 11+ for the emulator |
+| `scripts/admin/check-functions.js` | Offline self-check of both functions' pure parts (`node scripts/admin/check-functions.js`) |
+
+The Admin scripts use `firebase-admin` and `GOOGLE_APPLICATION_CREDENTIALS`
+like `scripts/freshStartVenues.js`: run them from the webapp repo, dry run
+first.
+
+### 6.3 Night Engine deploy order
+
+0. **Prep**
+   - Commit the current working tree (both repos).
+   - Diff the live rules and indexes against `firestore.rules` /
+     `firestore.indexes.json`; fold any live-only change into both rules files.
+   - Check Foursquare's live LGBTQ+ category names against
+     `LGBTQ_CATEGORY_MARKERS` in `refreshDistrictVenues.js`.
+   - Check the webapp's venue save payloads: the publish write must send
+     `publishedAt: serverTimestamp()` exactly once, and later saves must
+     leave it unchanged (CONTRACT-RECONCILIATION Change 5).
+   - Legal sign-off on the consent prompt, the two one-time notices and the
+     privacy policy text (§6.5).
+   - Play Console **Data safety** form and the account-deletion URL (§6.4).
+1. **Old-rules check.** Run the release candidate against the live, old rules.
+   Everything must work; `createSquad` and `joinSquad` take their legacy paths.
+2. **Rules deploy A + indexes**, deployed whole from the webapp repo and
+   committed there. Wait until every index shows READY. Then run, dry run first:
+   `backfillSquadPins.js --confirm` and `backfillSwipeExpiresAt.js --confirm`.
+   Run `reportVenuesWithoutCoords.js` and hand the list to the webapp back-fill.
+3. **App release** (Phase 0 + Phase 1). Test against deploy A, including a
+   1.2.0 phone in a mixed squad (create, join, leave, end, location, photo).
+4. **Webapp**: the LGBTQ+ checkbox, `ratingSource:'owner'`, `publishedAt`, and
+   `refreshDistrictVenues` with enrichment **off**
+   (`firebase deploy --only functions:refreshDistrictVenues`). After the first
+   refresh, if tagged venues exist, set `deckConfig/current.modes.lgbtq = true`.
+5. **`publishVenuePopularity`**: `firebase deploy --only functions:publishVenuePopularity`.
+   Check the first run's log line and that `venuePopularity/current` appears.
+6. **Enrichment**: set `FSQ_ENRICH_VERIFIED_FOR` to the API version once the
+   per-call price is confirmed unchanged, `FSQ_ENRICH_CANARY` to one district,
+   `FSQ_ENRICH_STUBS=true`; redeploy, compare the billed price after a run,
+   then clear the canary list.
+7. **Rules deploy B**: rerun `backfillSquadPins.js --confirm`, wait until old
+   builds are near 0% in Play Console (prompt updates through
+   `appUpdates.ts`), deploy `firestore.rules.deploy-b` as the ruleset, then
+   drop the squads `(pin, isActive)` index and the legacy PIN query in
+   `squadService.ts`. Squad chat push stores Expo tokens in
+   `squads/{id}.memberPushTokens`, which deploy A lets any signed-in user
+   read: release chat push only with deploy B, or turn on Expo enhanced push
+   security first. `firestore.rules.deploy-b` does not yet have the chat
+   (`messages`, `memberPushTokens`) changes; copy them in before deploying.
+
+Every functions deploy stays scoped (`--only functions:<name>`).
+
+### 6.4 Play Console: Data safety and account deletion
+
+Update the **Data safety** form before the app release:
+
+| Data type | Collected | Shared | Purpose | Optional |
+|---|---|---|---|---|
+| App activity → App interactions (swipes, dwell, detail opens, link taps, itinerary adds) | Yes | No | Personalisation | Required for the deck; "Delete my taste data" stops learning |
+| Personal info → Sexual orientation (inferred LGBTQ+ venue interest) | Yes, only with consent | No | Personalisation | Optional: synced only after the consent prompt; declining keeps it on the phone |
+| Location (approximate and precise) | unchanged | unchanged | now also deck reach | unchanged |
+
+Account deletion: Play requires a web URL where users can request deletion of
+their account and data. Until a `deleteMyData` callable exists, a web request
+form handled by hand is enough. Proposed URL (to be built in the webapp, next
+to the privacy page): `https://barhopcreator.netlify.app/delete-account`. Enter
+the final URL in Play Console → App content → Data deletion. A manual deletion
+must cover `users/{uid}` and its `swipedVenues`, `tasteProfile` and
+`squadSeen` subcollections, `userLikes/{uid}`, `itineraries/{uid}`, the user's
+`friendCodes/{code}`, the user's friend docs, removal from every squad they are
+in (their `members` entry and their `memberNames`, `memberPhotos`,
+`memberLocations` and `memberPushTokens` keys), and the Auth account.
+`popularityState` holds only nightly HMACs and is deleted 48–72 h after the
+night starts (TTL runs up to ~24 h late).
+
+### 6.5 Policy text the release depends on
+
+The privacy policy must disclose, before the app release: profiling from swipe
+behaviour; retention (left swipes 18 months; likes and 3-pass records until
+account deletion; taste profile 12 months after the last update; squad "seen"
+lists 30 days; popularity state 48–72 h after the night starts, hashed); the LGBTQ+ consent; friend
+naming in chips (only after the notice is acknowledged); and the anonymous,
+banded popularity scores. LGBTQ+ data never goes to Sentry, logs or swipe
+records.
+
+### 6.6 Not verified here
+
+- The rules were not compiled or run: the Firestore emulator needs Java 11+
+  (this machine has Java 8). Run `scripts/admin/check-rules.js` for A and B
+  before step 2 and step 7.
+- No Admin script or function was run against a real project.
+- Foursquare enrichment pricing (the canary gates it) and the LGBTQ+
+  category names.
+- The webapp's venue save payloads against the `publishedAt` lock.

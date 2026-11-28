@@ -12,6 +12,9 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useBottomTabBarHeight, type BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { RootStackParamList } from '../navigation/AppNavigator';
 import Avatar from '../components/Avatar';
 import ProUpsellModal from '../components/ProUpsellModal';
 import { useAuth } from '../context/AuthContext';
@@ -31,6 +34,7 @@ export default function SquadScreen({ navigation }: Props) {
   const tabBarHeight = useBottomTabBarHeight();
   const { user } = useAuth();
   const { squad, squadId, mySquads, restoring, isHost, create, join, switchTo } = useSquad();
+  const rootNav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { upgradeCtaLabel } = useConsumerSubscription();
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -167,6 +171,14 @@ export default function SquadScreen({ navigation }: Props) {
         >
           <Ionicons name="flame" size={20} color={colors.onPrimary} />
           <Text style={styles.primaryButtonText}>Start Swiping</Text>
+        </Pressable>
+
+        <Pressable
+          style={({ pressed }) => [styles.secondaryButton, styles.chatButton, pressed && styles.dim]}
+          onPress={() => squadId && rootNav.navigate('SquadChat', { squadId })}
+        >
+          <Ionicons name="chatbubbles-outline" size={20} color={colors.primary} />
+          <Text style={styles.secondaryButtonText}>Squad Chat</Text>
         </Pressable>
 
         {/* The user's OTHER squads. Without this they're unreachable: joining a
@@ -437,6 +449,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     secondaryButtonText: { color: colors.primary, fontSize: 16, fontWeight: '700' },
     dim: { opacity: 0.6 },
+    chatButton: { marginTop: 12 },
     joinBox: { marginTop: 14 },
     pinInput: {
       backgroundColor: colors.surface,

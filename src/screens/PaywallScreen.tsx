@@ -27,6 +27,7 @@ import {
 import { TIER_LIMITS, useConsumerSubscription } from '../hooks/useConsumerSubscription';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import type { ThemeColors } from '../theme/colors';
+import { PRIVACY_URL } from '../utils/links';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Paywall'>;
 
@@ -34,7 +35,6 @@ type BillingPeriod = 'annual' | 'monthly';
 
 // Google Play requires these to be reachable from the purchase screen.
 const TERMS_URL = 'https://barhopcreator.netlify.app/terms';
-const PRIVACY_URL = 'https://barhopcreator.netlify.app/privacy';
 
 const free = TIER_LIMITS.free;
 const pro = TIER_LIMITS.pro;
@@ -47,9 +47,11 @@ const PRO_FEATURES: string[] = [
   'Unlimited swipes',
   'Filter by genre, dress code & cover',
   'Live Vibe Check on every venue',
+  "Tune your deck to tonight's vibe",
   `Squads of ${pro.maxMembersPerSquad} (up from ${free.maxMembersPerSquad})`,
   `${pro.maxItineraryStops} itinerary stops (up from ${free.maxItineraryStops})`,
   'Rewind accidental swipes',
+  'GIFs, sticker packs & custom chat bubbles',
 ];
 
 const FREE_FEATURES: string[] = [
@@ -329,11 +331,11 @@ const createStyles = (colors: ThemeColors) =>
       borderRadius: 999,
       borderWidth: 1,
       borderColor: colors.border,
-      backgroundColor: colors.surfaceLight,
+      backgroundColor: colors.surface,
     },
     togglePillActive: { backgroundColor: colors.chipActiveBg, borderColor: colors.primary },
     toggleText: { color: colors.textMuted, fontSize: 14, fontWeight: '700' },
-    toggleTextActive: { color: colors.primary },
+    toggleTextActive: { color: colors.text },
     saveBadge: {
       backgroundColor: colors.accent,
       borderRadius: 999,

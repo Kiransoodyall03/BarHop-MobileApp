@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useConsumerSubscription } from '../hooks/useConsumerSubscription';
 import { BUSYNESS_META, type Venue } from '../types';
+import { inkScrim } from '../theme/colors';
 
 /**
  * A busyness reading older than this is treated as absent. The owner sets it by
@@ -59,7 +60,7 @@ export default function VibeCheckBadge({ venue }: { venue: Venue }) {
 const styles = StyleSheet.create({
   badge: {
     alignSelf: 'flex-end',
-    backgroundColor: 'rgba(10, 5, 8, 0.72)',
+    backgroundColor: inkScrim(0.72),
     borderColor: 'rgba(255, 255, 255, 0.35)',
     borderWidth: 1,
     borderRadius: 999,

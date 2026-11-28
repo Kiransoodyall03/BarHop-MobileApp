@@ -12,6 +12,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from './AuthContext';
 import {
   createSquad as createSquadDoc,
+  ensureSquadPin,
   joinSquad as joinSquadByPin,
   leaveSquad as leaveSquadDoc,
   listenToMySquads,
@@ -123,6 +124,15 @@ export function SquadProvider({ children }: PropsWithChildren) {
     );
     return unsubscribe;
   }, [user]);
+
+  // Squads I host that predate their squadPins doc get one (once per session,
+  // best effort; see ensureSquadPin).
+  useEffect(() => {
+    if (!user) return;
+    for (const s of mySquads) {
+      if (s.hostId === user.uid) void ensureSquadPin(s, user.uid);
+    }
+  }, [mySquads, user]);
 
   // Degraded path: list query unavailable, so watch just the active squad.
   useEffect(() => {

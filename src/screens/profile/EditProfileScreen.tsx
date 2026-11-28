@@ -102,21 +102,35 @@ export default function EditProfileScreen({ navigation }: Props) {
     const pickedUri = result.assets[0].uri;
     setAvatarUri(pickedUri);
     setUploadingAvatar(true);
+
+    let photoURL: string;
     try {
-      const photoURL = await uploadAvatar(user.uid, pickedUri);
+      photoURL = await uploadAvatar(user.uid, pickedUri);
       setAvatarUri(photoURL);
-      if (mySquads.length > 0) {
-        await propagatePhotoToMySquads(mySquads, user.uid, photoURL);
-      }
     } catch (error) {
       console.warn('[EditProfileScreen] avatar upload failed:', error);
       setAvatarUri(previousUri);
       Alert.alert(
         'Could not upload photo',
-        describeFirebaseError(error, 'Please check your connection and try again.')
+        describeFirebaseError(error, 'Please try again.')
       );
+      return;
     } finally {
       setUploadingAvatar(false);
+    }
+
+    // Fanning the new photo out to squads is a SEPARATE, best-effort step.
+    // It used to share the try block above, so one rejected squad write rolled
+    // the avatar back on screen and reported "could not upload photo" — about
+    // an upload that had already succeeded and was live in the user's profile.
+    // The photo is saved; a stale thumbnail in a squad lobby is not worth
+    // lying to the user about.
+    if (mySquads.length > 0) {
+      try {
+        await propagatePhotoToMySquads(mySquads, user.uid, photoURL);
+      } catch (error) {
+        console.warn('[EditProfileScreen] squad photo propagation failed:', error);
+      }
     }
   }
 

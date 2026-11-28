@@ -46,6 +46,11 @@ export async function registerForPushNotifications(uid: string): Promise<string 
         importance: Notifications.AndroidImportance.DEFAULT,
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
       });
+      await Notifications.setNotificationChannelAsync('chat', {
+        name: 'Squad chat',
+        importance: Notifications.AndroidImportance.DEFAULT,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+      });
     }
 
     const projectId =
@@ -96,5 +101,32 @@ export async function sendMatchNotification(
     });
   } catch (error) {
     console.warn('[pushService] match notification failed:', error);
+  }
+}
+
+/** Best effort, never throws: one Expo push per squad-mate for a new chat message. */
+export async function sendSquadChatNotification(
+  toTokens: string[],
+  fromName: string,
+  body: string,
+  squadId: string
+): Promise<void> {
+  if (toTokens.length === 0) return;
+  try {
+    await fetch(EXPO_PUSH_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(
+        toTokens.map((to) => ({
+          to,
+          title: fromName,
+          body,
+          channelId: 'chat',
+          data: { type: 'squad-chat', squadId },
+        }))
+      ),
+    });
+  } catch (error) {
+    console.warn('[pushService] chat notification failed:', error);
   }
 }

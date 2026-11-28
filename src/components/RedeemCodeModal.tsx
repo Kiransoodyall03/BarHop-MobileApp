@@ -12,7 +12,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { redeemVoucher } from '../services/voucherService';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-import type { ThemeColors } from '../theme/colors';
+import { inkScrim, type ThemeColors } from '../theme/colors';
 
 interface RedeemCodeModalProps {
   visible: boolean;
@@ -148,7 +148,7 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     scrim: {
       flex: 1,
-      backgroundColor: 'rgba(10, 5, 8, 0.8)',
+      backgroundColor: inkScrim(0.8),
       alignItems: 'center',
       justifyContent: 'center',
       paddingHorizontal: 28,

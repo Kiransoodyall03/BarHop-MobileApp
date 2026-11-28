@@ -1,12 +1,19 @@
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import {
-  fetchDistrictStubs,
+  dropInvalid,
+  fetchAllDistricts,
   fetchStubsForDistricts,
   isStubVenueId,
+  isValidHours,
   lookupStubs,
+  NO_HOURS,
 } from './districtService';
-import type { StoredLocation, Venue, VenueWithId } from '../types';
+import { REACH_KM } from '../deck/config';
+import { computeReach } from '../deck/reach';
+import type { Reach, ReachInput } from '../deck/types';
+import { haversineKm } from '../utils/geo';
+import type { TrustedStubData, Venue, VenueWithId } from '../types';
 
 // Dev sample venues (src/dev/sampleVenues.ts) are seeded with this placeId
 // prefix. They can end up in the production `venues` collection if seeded from
@@ -15,104 +22,92 @@ import type { StoredLocation, Venue, VenueWithId } from '../types';
 // Foursquare / owner place IDs never carry this prefix.
 const SAMPLE_VENUE_PREFIX = 'sample-';
 
-/** All venues the B2B webapp has published to the consumer app. */
-export async function fetchPublishedVenues(): Promise<VenueWithId[]> {
+const PUBLISHED_TTL_MS = 30 * 60 * 1000;
+let publishedCache: { at: number; venues: Promise<VenueWithId[]> } | null = null;
+
+/**
+ * All venues the B2B webapp has published to the consumer app. Cached for 30
+ * minutes (one collection read per window; concurrent callers share it).
+ * Enrichment fields are validated (plan 1f): bad values are dropped and
+ * malformed hours read as unknown. Callers must not mutate the result.
+ */
+export function fetchPublishedVenues(): Promise<VenueWithId[]> {
+  if (publishedCache && Date.now() - publishedCache.at < PUBLISHED_TTL_MS) {
+    return publishedCache.venues;
+  }
+  const entry = { at: Date.now(), venues: readPublishedVenues() };
+  publishedCache = entry;
+  entry.venues.catch(() => {
+    if (publishedCache === entry) publishedCache = null;
+  });
+  return entry.venues;
+}
+
+async function readPublishedVenues(): Promise<VenueWithId[]> {
   const q = query(collection(db, 'venues'), where('published', '==', true));
   const snapshot = await getDocs(q);
   return snapshot.docs
     .map((d) => ({ id: d.id, ...(d.data() as Venue) }))
-    .filter((v) => !(v.placeId ?? '').startsWith(SAMPLE_VENUE_PREFIX));
+    .filter((v) => !(v.placeId ?? '').startsWith(SAMPLE_VENUE_PREFIX))
+    .map((v) => ({ ...dropInvalid(v), hours: isValidHours(v.hours) ? v.hours : NO_HOURS }));
 }
 
-/**
- * The full deck: owner-created venues PLUS auto-created stubs from the shared
- * district cache, so the deck isn't empty in areas no owner has claimed yet.
- *
- * Deduped on placeId with the OWNER version winning — both sides use
- * Foursquare place IDs (the Creator webapp sources venues from the same
- * provider), so a claimed venue and its stub collide on exactly that key. If
- * an owner has built a real card, their images/tagline/hours must not be
- * replaced by the bare stub.
- *
- * Without a stored location we return owner venues only; stubs are inherently
- * location-scoped.
- *
- * `manualDistrictIds` is the Pro area picker's override: when present it
- * REPLACES location-based district resolution entirely, so a user can swipe in
- * an area they aren't standing in. It reuses fetchStubsForDistricts, which
- * already exists because squad decks needed the same "districts from somewhere
- * other than this viewer's GPS" capability.
- */
-export async function fetchDeckVenues(
-  location?: StoredLocation | null,
-  manualDistrictIds?: string[] | null
-): Promise<VenueWithId[]> {
-  const owned = await fetchPublishedVenues();
-  const useManual = !!manualDistrictIds?.length;
-  if (!useManual && !location) return owned;
+type Located = VenueWithId & { latitude: number; longitude: number };
 
-  // A stub failure must never take the deck down with it — owner venues are
-  // the baseline experience and the cache is an enhancement.
-  let stubs: VenueWithId[] = [];
-  try {
-    stubs = useManual
-      ? await fetchStubsForDistricts(manualDistrictIds!)
-      : await fetchDistrictStubs(location!);
-  } catch (error) {
-    console.warn('[venueService] district stub fetch failed:', error);
-    return owned;
-  }
-
-  return mergeOwnedWithStubs(owned, stubs);
-}
+const hasCoords = (v: VenueWithId): v is Located =>
+  typeof v.latitude === 'number' && typeof v.longitude === 'number';
 
 /**
- * The SQUAD deck: published venues plus stubs from the union of every member's
- * districts, which is stored on the squad document.
- *
- * Read from the squad doc rather than each viewer's own location on purpose.
- * Consensus matching requires every member to right-swipe the same venue
- * (isVenueMatched in types.ts), so a card one member never saw can never match
- * — resolving districts per-viewer would silently break matching for squads
- * spread across the city. One shared list means one shared deck.
- *
- * An empty list degrades to published venues only, which is what pre-existing
- * squad documents (created before this field) get until they self-heal.
+ * The deck pool for any mode (solo, Pro areas, squad): published venues within
+ * REACH_KM of a reach centre, plus the stubs of reach.districtIds, merged on
+ * placeId with the owner winning. A claimed stub's Foursquare data rides on the
+ * owner venue as `trusted`, and lends its coordinates when the venue has none.
+ * Venues still without coordinates are excluded.
  */
-export async function fetchSquadDeckVenues(districtIds: string[]): Promise<VenueWithId[]> {
-  const owned = await fetchPublishedVenues();
-  if (!districtIds.length) return owned;
+export async function fetchReachVenues(reach: Reach): Promise<VenueWithId[]> {
+  const [owned, stubs] = await Promise.all([
+    fetchPublishedVenues(),
+    // A stub failure must never take the deck down: owner venues are the baseline.
+    fetchStubsForDistricts(reach.districtIds).catch((error): VenueWithId[] => {
+      console.warn('[venueService] district stub fetch failed:', error);
+      return [];
+    }),
+  ]);
 
-  let stubs: VenueWithId[] = [];
-  try {
-    stubs = await fetchStubsForDistricts(districtIds);
-  } catch (error) {
-    console.warn('[venueService] squad stub fetch failed:', error);
-    return owned;
-  }
-
-  return mergeOwnedWithStubs(owned, stubs);
-}
-
-/**
- * Owner venues first, then any stub whose place isn't already claimed. Both
- * sides key on Foursquare place IDs, so a claimed venue and its stub collide on
- * exactly that key — and the owner's real card (images, tagline, hours) must
- * win over the bare stub.
- */
-function mergeOwnedWithStubs(owned: VenueWithId[], stubs: VenueWithId[]): VenueWithId[] {
+  const stubByPlace = new Map(stubs.map((stub) => [stub.placeId, stub]));
+  const inReach = (v: Located) => reach.centres.some((c) => haversineKm(c, v) <= REACH_KM);
   const claimed = new Set(owned.map((v) => v.placeId).filter(Boolean));
-  return [...owned, ...stubs.filter((stub) => !claimed.has(stub.placeId))];
+
+  const ownedInReach = owned
+    .map((venue) => withStub(venue, stubByPlace.get(venue.placeId)))
+    .filter((v): v is Located => hasCoords(v) && inReach(v));
+  return [...ownedInReach, ...stubs.filter((s) => !claimed.has(s.placeId) && hasCoords(s))];
 }
 
-/**
- * IDs of venues this user has already swiped on. Used to filter the deck
- * client-side so a card is never shown twice (Firestore has no scalable
- * NOT-IN query; at MVP scale the ID set is small).
- */
-export async function fetchSwipedVenueIds(userId: string): Promise<Set<string>> {
-  const snapshot = await getDocs(collection(db, 'users', userId, 'swipedVenues'));
-  return new Set(snapshot.docs.map((d) => d.id));
+// A stub's lat/lng and Foursquare fields; hours only when the stub had real ones.
+function withStub(venue: VenueWithId, stub: VenueWithId | undefined): VenueWithId {
+  if (!stub) return venue;
+  const trusted: TrustedStubData = {};
+  if (stub.hours !== NO_HOURS) trusted.hours = stub.hours;
+  if (stub.rating !== undefined && stub.ratingSource === 'foursquare') {
+    trusted.rating = stub.rating;
+    trusted.ratingSource = 'foursquare';
+  }
+  for (const key of ['fsqPopularity', 'priceTier', 'lgbtqFriendly', 'latitude', 'longitude'] as const) {
+    if (stub[key] !== undefined) (trusted as Record<string, unknown>)[key] = stub[key];
+  }
+  return hasCoords(venue) || !hasCoords(stub)
+    ? { ...venue, trusted }
+    : { ...venue, trusted, latitude: stub.latitude, longitude: stub.longitude };
+}
+
+/** The district index plus reach.computeReach. An unreadable index degrades to none. */
+export async function loadReach(input: Omit<ReachInput, 'districts'>): Promise<Reach> {
+  const districts = await fetchAllDistricts().catch((error) => {
+    console.warn('[venueService] district index fetch failed:', error);
+    return [];
+  });
+  return computeReach({ ...input, districts });
 }
 
 /** IDs of venues the user right-swiped — solo itinerary candidates. */

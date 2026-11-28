@@ -21,6 +21,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { haversineKm } from '../utils/geo';
+import { REACH_KM } from '../deck/config';
+import type { LatLng } from '../deck/types';
 import type {
   DailyHours,
   DistrictIndex,
@@ -186,24 +188,26 @@ async function fetchDistrictIndex(): Promise<DistrictIndex | null> {
 // Rosebank) should see all of it, not just the single closest zone.
 const DISTRICT_AGGREGATE_RADIUS_KM = 10;
 
-// Fallback when nothing is within the aggregate radius: still serve the single
-// nearest district up to here, so a user between clusters gets a deck rather
-// than an empty one. Comfortably covers greater Johannesburg while excluding
-// other cities.
-const DISTRICT_MATCH_RADIUS_KM = 50;
-
 /**
  * The districts relevant to this location, nearest first: every district within
- * DISTRICT_AGGREGATE_RADIUS_KM, or — if none are that close — the single nearest
- * within DISTRICT_MATCH_RADIUS_KM. Empty when the user is outside every covered
- * metro (a normal outcome; the deck falls back to owner venues only).
+ * DISTRICT_AGGREGATE_RADIUS_KM, or — when nothing is that close — the single
+ * NEAREST district, at any distance.
+ *
+ * That fallback is deliberately unbounded (it used to cut off at 50 km, which
+ * handed anyone outside greater Johannesburg an empty deck). An empty deck is
+ * indistinguishable from a broken app: the user cannot tell that they are
+ * simply outside every covered area, and there is no action they can take.
+ * Serving the closest area we actually cover is honest — each card carries its
+ * own distance label — and leaves them something to swipe. Only a completely
+ * empty district index returns [].
+ *
  * Deliberately does NOT trigger an API call — provider spend stays bounded to
- * the scheduled job.
+ * the scheduled job, so widening the fallback costs nothing.
  */
-export async function resolveDistricts(location: {
-  latitude: number;
-  longitude: number;
-}): Promise<DistrictRef[]> {
+export async function resolveDistricts(
+  location: LatLng,
+  radiusKm = DISTRICT_AGGREGATE_RADIUS_KM
+): Promise<DistrictRef[]> {
   const index = await fetchDistrictIndex();
   if (!index?.districts?.length) return [];
 
@@ -211,11 +215,35 @@ export async function resolveDistricts(location: {
     .map((district) => ({ district, km: haversineKm(location, district.center) }))
     .sort((a, b) => a.km - b.km);
 
-  const nearby = ranked.filter((r) => r.km <= DISTRICT_AGGREGATE_RADIUS_KM);
+  const nearby = ranked.filter((r) => r.km <= radiusKm);
   if (nearby.length) return nearby.map((r) => r.district);
 
-  const nearest = ranked[0];
-  return nearest && nearest.km <= DISTRICT_MATCH_RADIUS_KM ? [nearest.district] : [];
+  return ranked[0] ? [ranked[0].district] : [];
+}
+
+/** Districts whose centre lies within reachKm + their own radius of `centre`, nearest first. */
+export async function districtsForCentre(
+  centre: LatLng,
+  reachKm = REACH_KM
+): Promise<DistrictRef[]> {
+  const districts = await fetchAllDistricts();
+  return districts
+    .map((district) => ({ district, km: haversineKm(centre, district.center) }))
+    .filter((r) => r.km <= reachKm + r.district.radiusM / 1000)
+    .sort((a, b) => a.km - b.km)
+    .map((r) => r.district);
+}
+
+/** The nearest district at any distance, or null when the index is empty. */
+export async function nearestDistrict(
+  location: LatLng
+): Promise<{ district: DistrictRef; km: number } | null> {
+  let best: { district: DistrictRef; km: number } | null = null;
+  for (const district of await fetchAllDistricts()) {
+    const km = haversineKm(location, district.center);
+    if (!best || km < best.km) best = { district, km };
+  }
+  return best;
 }
 
 // ── Snapshot fetch ───────────────────────────────────────────────────────────
@@ -246,7 +274,7 @@ async function fetchSnapshot(districtId: string): Promise<DistrictSnapshot | nul
 // Blank times make getOpenStatus return 'unknown', which the card renders as
 // "Hours TBD" rather than a wrong Open/Closed badge.
 const HOURS_UNKNOWN: DailyHours = { open: '', close: '', closed: false };
-const NO_HOURS: OperatingHours = {
+export const NO_HOURS: OperatingHours = {
   monday: HOURS_UNKNOWN,
   tuesday: HOURS_UNKNOWN,
   wednesday: HOURS_UNKNOWN,
@@ -256,12 +284,76 @@ const NO_HOURS: OperatingHours = {
   sunday: HOURS_UNKNOWN,
 };
 
+// ── Enrichment validation (plan 1f) ──────────────────────────────────────────
+// Server-written enrichment fields are untrusted: a malformed value is dropped,
+// never coerced. Shared with venueService for owner venue docs.
+
+const finiteIn = (min: number, max: number) => (v: unknown) =>
+  typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
+
+const isTimestampLike = (v: unknown) =>
+  v instanceof Date
+    ? !Number.isNaN(v.getTime())
+    : !!v && typeof v === 'object' && Number.isFinite((v as { seconds?: unknown }).seconds);
+
+const ENRICHMENT_CHECKS: Record<string, (v: unknown) => boolean> = {
+  rating: finiteIn(0, 5),
+  ratingSource: (v) => v === 'owner' || v === 'foursquare',
+  fsqPopularity: finiteIn(0, 1),
+  priceTier: (v) => finiteIn(1, 4)(v) && Number.isInteger(v),
+  lgbtqFriendly: (v) => typeof v === 'boolean',
+  publishedAt: isTimestampLike,
+  latitude: finiteIn(-90, 90),
+  longitude: finiteIn(-180, 180),
+};
+
+const DAYS: (keyof OperatingHours)[] = [
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
+];
+
+export function isValidHours(v: unknown): v is OperatingHours {
+  return (
+    !!v &&
+    typeof v === 'object' &&
+    DAYS.every((day) => {
+      const h = (v as Record<string, Partial<DailyHours> | undefined>)[day];
+      return (
+        !!h &&
+        typeof h.open === 'string' &&
+        typeof h.close === 'string' &&
+        typeof h.closed === 'boolean'
+      );
+    })
+  );
+}
+
+/** A copy without the enrichment/coordinate keys whose values fail validation. */
+export function dropInvalid<T extends object>(src: T): T {
+  const out = { ...src } as Record<string, unknown>;
+  for (const [key, ok] of Object.entries(ENRICHMENT_CHECKS)) {
+    if (key in out && !ok(out[key])) delete out[key];
+  }
+  return out as T;
+}
+
+// Firestore here has no ignoreUndefinedProperties, so absent keys are omitted.
+function definedOnly<T extends object>(o: T): Partial<T> {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
+
 /**
  * Inflates a lean cached stub into the VenueWithId the deck renders. Snapshots
  * store the lean shape so a district's whole venue list fits comfortably inside
  * Firestore's 1 MiB document limit.
  */
-export function inflateStub(stub: StubVenue): VenueWithId {
+export function inflateStub(raw: StubVenue): VenueWithId {
+  const stub = dropInvalid(raw);
   const now = new Date();
   return {
     id: stubVenueId(stub.placeId),
@@ -277,7 +369,18 @@ export function inflateStub(stub: StubVenue): VenueWithId {
     // otherwise empty, and VenueCard shows the 🍸 fallback.
     images: stub.photoUrl ? [stub.photoUrl] : [],
     video: null,
-    hours: NO_HOURS,
+    // Usually absent (a Foursquare Premium field). A rating without its source
+    // is never trusted (plan 0c), so it is dropped here.
+    ...(stub.rating !== undefined && stub.ratingSource === 'foursquare'
+      ? { rating: stub.rating, ratingSource: stub.ratingSource }
+      : {}),
+    ...definedOnly({
+      fsqPopularity: stub.fsqPopularity,
+      priceTier: stub.priceTier,
+      lgbtqFriendly: stub.lgbtqFriendly,
+      publishedAt: stub.publishedAt,
+    }),
+    hours: isValidHours(stub.hours) ? stub.hours : NO_HOURS,
     offers: [],
     phone: '',
     website: '',
@@ -308,7 +411,7 @@ export async function resolveDistrictIds(location: {
  * Split out from fetchDistrictStubs so a SQUAD deck can be built from the union
  * of every member's districts (stored on the squad doc) rather than from the
  * viewer's own location — members swiping different decks silently breaks
- * consensus matching. See fetchSquadDeckVenues in venueService.
+ * consensus matching. See fetchReachVenues in venueService.
  */
 export async function fetchStubsForDistricts(districtIds: string[]): Promise<VenueWithId[]> {
   if (!districtIds.length) return [];

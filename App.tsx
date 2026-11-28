@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { SquadProvider } from './src/context/SquadContext';
 import { FriendsProvider } from './src/context/FriendsContext';
 import { AreaSelectionProvider } from './src/context/AreaSelectionContext';
+import { PreferencesProvider } from './src/context/PreferencesContext';
 import AppNavigator from './src/navigation/AppNavigator';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { initializeAds } from './src/ads/adsModule';
@@ -84,7 +85,10 @@ function App() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <ThemeProvider>
-          <ThemedApp />
+          {/* Device-level, like the theme: outside AuthProvider on purpose. */}
+          <PreferencesProvider>
+            <ThemedApp />
+          </PreferencesProvider>
         </ThemeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

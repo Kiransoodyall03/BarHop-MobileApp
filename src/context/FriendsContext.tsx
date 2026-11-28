@@ -29,6 +29,7 @@ import {
   type FriendMatch,
   type FriendshipWithId,
 } from '../types';
+import type { FriendLiker } from '../deck/types';
 
 interface FriendsContextValue {
   /** Accepted friendships only — what the friends list renders. */
@@ -45,6 +46,11 @@ interface FriendsContextValue {
   matches: FriendMatch[];
   /** Matches with one specific friend. */
   matchesWith: (friendUid: string) => string[];
+  /**
+   * venueId -> friends (who share) that liked it. {} unless I share too
+   * (socialDiscoveryEnabled). Feeds the deck's social factor and friend chips.
+   */
+  likersByVenue: Record<string, FriendLiker[]>;
   addFriendByCode: (code: string) => Promise<void>;
   accept: (pairId: string) => Promise<void>;
   remove: (pairId: string) => Promise<void>;
@@ -67,6 +73,7 @@ const EMPTY: FriendsContextValue = {
   matchesByVenue: {},
   matches: [],
   matchesWith: () => [],
+  likersByVenue: {},
   addFriendByCode: async () => {},
   accept: async () => {},
   remove: async () => {},
@@ -93,6 +100,8 @@ export function FriendsProvider({ children }: PropsWithChildren) {
   const [loading, setLoading] = useState(true);
   // friendUid -> their shared likes. Rebuilt as listeners fire.
   const [friendLikes, setFriendLikes] = useState<Record<string, string[]>>({});
+  // friendUid -> their userLikes.nameInChips (acknowledged being named in chips).
+  const [friendNaming, setFriendNaming] = useState<Record<string, boolean>>({});
   const [myLikes, setMyLikes] = useState<string[]>([]);
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(null);
 
@@ -118,6 +127,7 @@ export function FriendsProvider({ children }: PropsWithChildren) {
     if (!user) {
       setFriendships([]);
       setFriendLikes({});
+      setFriendNaming({});
       setMyLikes([]);
       setLoading(false);
       return;
@@ -200,13 +210,19 @@ export function FriendsProvider({ children }: PropsWithChildren) {
           delete next[uid];
           return next;
         });
+        setFriendNaming((current) => {
+          const next = { ...current };
+          delete next[uid];
+          return next;
+        });
       }
     }
 
     for (const uid of wanted) {
       if (likeSubsRef.current[uid]) continue;
-      likeSubsRef.current[uid] = listenToUserLikes(uid, (venueIds) => {
+      likeSubsRef.current[uid] = listenToUserLikes(uid, (venueIds, nameInChips) => {
         setFriendLikes((current) => ({ ...current, [uid]: venueIds }));
+        setFriendNaming((current) => ({ ...current, [uid]: nameInChips }));
       });
     }
   }, [accepted, user]);
@@ -232,6 +248,25 @@ export function FriendsProvider({ children }: PropsWithChildren) {
     }
     return result;
   }, [myLikes, friendLikes]);
+
+  // Only when I share my own likes (plan: friends shape the deck only for sharers).
+  const likersByVenue = useMemo(() => {
+    if (!user || !profile?.socialDiscoveryEnabled) return {};
+    const result: Record<string, FriendLiker[]> = {};
+    for (const friendship of accepted) {
+      const uid = friendUidOf(friendship, user.uid);
+      const venueIds = friendLikes[uid];
+      if (!venueIds?.length) continue;
+      const displayName = friendship.profiles?.[uid]?.displayName ?? '';
+      const liker: FriendLiker = {
+        uid,
+        firstName: displayName.trim().split(/\s+/)[0] || 'A friend',
+        nameInChips: friendNaming[uid] === true,
+      };
+      for (const venueId of venueIds) (result[venueId] ??= []).push(liker);
+    }
+    return result;
+  }, [user, profile?.socialDiscoveryEnabled, accepted, friendLikes, friendNaming]);
 
   const matches = useMemo<FriendMatch[]>(
     () =>
@@ -305,6 +340,7 @@ export function FriendsProvider({ children }: PropsWithChildren) {
       matchesByVenue,
       matches,
       matchesWith,
+      likersByVenue,
       addFriendByCode,
       accept,
       remove,
@@ -320,6 +356,7 @@ export function FriendsProvider({ children }: PropsWithChildren) {
     matchesByVenue,
     matches,
     matchesWith,
+    likersByVenue,
     addFriendByCode,
     accept,
     remove,

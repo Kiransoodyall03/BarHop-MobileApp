@@ -2,7 +2,7 @@ import React from 'react';
 import { Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-import type { ThemeColors } from '../theme/colors';
+import { darkColors, inkScrim, type ThemeColors } from '../theme/colors';
 import type { VenueWithId } from '../types';
 
 interface MatchModalProps {
@@ -64,13 +64,14 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     scrim: {
       flex: 1,
-      backgroundColor: 'rgba(10, 5, 8, 0.88)',
+      backgroundColor: inkScrim(0.88),
       alignItems: 'center',
       justifyContent: 'center',
       paddingHorizontal: 32,
     },
     title: {
-      color: colors.accent,
+      // The scrim is dark in both themes, so the title uses the dark palette's amber.
+      color: darkColors.primary,
       fontSize: 40,
       fontWeight: '900',
       letterSpacing: 1,

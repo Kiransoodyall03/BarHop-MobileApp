@@ -2,7 +2,7 @@ import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-import type { ThemeColors } from '../theme/colors';
+import { inkScrim, type ThemeColors } from '../theme/colors';
 import type { SquadWithId } from '../types';
 
 interface SquadSwitcherSheetProps {
@@ -119,7 +119,7 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     backdrop: {
       flex: 1,
-      backgroundColor: 'rgba(10, 5, 8, 0.55)',
+      backgroundColor: inkScrim(0.55),
       justifyContent: 'flex-end',
     },
     sheet: {
@@ -158,7 +158,7 @@ const createStyles = (colors: ThemeColors) =>
     rowTitle: { color: colors.text, fontSize: 16, fontWeight: '700', letterSpacing: 0.5 },
     rowMeta: { color: colors.textMuted, fontSize: 13, marginTop: 2 },
     hostBadge: {
-      backgroundColor: colors.chipActiveBg,
+      backgroundColor: colors.surface,
       borderColor: colors.primary,
       borderWidth: 1,
       borderRadius: 999,

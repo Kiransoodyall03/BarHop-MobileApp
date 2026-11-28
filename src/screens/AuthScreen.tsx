@@ -12,12 +12,6 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  GoogleSignin,
-  isErrorWithCode,
-  isSuccessResponse,
-  statusCodes,
-} from '@react-native-google-signin/google-signin';
 import BarHopLogo from '../components/BarHopLogo';
 import {
   authErrorMessage,
@@ -37,12 +31,21 @@ const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
 // Configure once at load. Wrapped because the native module is absent in Expo
 // Go — there the Google button reports unavailable and email/password still
 // works. Dev-client and store builds have it.
+//
+// The library must be require()d, not imported: a static import resolves the
+// native module while this file loads and throws before any try/catch here can
+// run, which takes the whole app down in Expo Go.
+type GoogleSigninLibrary = typeof import('@react-native-google-signin/google-signin');
+
+let googleSignin: GoogleSigninLibrary | null = null;
 try {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  googleSignin = require('@react-native-google-signin/google-signin');
   if (GOOGLE_WEB_CLIENT_ID) {
-    GoogleSignin.configure({ webClientId: GOOGLE_WEB_CLIENT_ID });
+    googleSignin?.GoogleSignin.configure({ webClientId: GOOGLE_WEB_CLIENT_ID });
   }
 } catch {
-  // Expo Go — native module unavailable.
+  googleSignin = null; // Expo Go — native module unavailable.
 }
 
 type Mode = 'login' | 'register';
@@ -83,10 +86,11 @@ export default function AuthScreen() {
 
   async function handleGooglePress() {
     setError(null);
-    if (!GOOGLE_WEB_CLIENT_ID) {
+    if (!GOOGLE_WEB_CLIENT_ID || !googleSignin) {
       setError('Google Sign-In isn’t available in this build. Use email & password for now.');
       return;
     }
+    const { GoogleSignin, isErrorWithCode, isSuccessResponse, statusCodes } = googleSignin;
     setSubmitting(true);
     try {
       // Ensures up-to-date Play Services; on Android without them signIn can't run.
@@ -290,7 +294,7 @@ const createStyles = (colors: ThemeColors) =>
     dividerLine: { flex: 1, height: 1, backgroundColor: colors.borderStrong },
     dividerText: { color: colors.textFaint, marginHorizontal: 12, fontSize: 13 },
     // Google's branding guidelines allow a light OR a dark button; the blue "G"
-    // is fixed in both. A white slab on the dark plum gradient was the one part
+    // is fixed in both. A white slab on the dark auth gradient was the one part
     // of this screen that ignored the theme, so dark mode takes the dark
     // variant instead of forcing white.
     googleButton: {

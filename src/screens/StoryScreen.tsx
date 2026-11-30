@@ -93,15 +93,23 @@ function Photo({ p, u, w, settled }: { p: CardPhoto; u: number; w: number; settl
   );
 }
 
-function Crew({ t, u, crew, size = 18 }: { t: CardTheme; u: number; crew: CrewMember[]; size?: number }) {
+// oneRow: at most 4 faces (3 + "+N" when more) so a busy card never wraps into its footer.
+function Crew({ t, u, crew, size = 18, oneRow }: { t: CardTheme; u: number; crew: CrewMember[]; size?: number; oneRow?: boolean }) {
+  const shown = oneRow && crew.length > 4 ? crew.slice(0, 3) : crew;
+  const width = u * (oneRow ? 21 : size + 10);
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-      {crew.map((c) => (
-        <View key={c.uid} style={{ alignItems: 'center', width: u * (size + 10), marginBottom: u * 3 }}>
+    <View style={{ flexDirection: 'row', flexWrap: oneRow ? 'nowrap' : 'wrap' }}>
+      {shown.map((c) => (
+        <View key={c.uid} style={{ alignItems: 'center', width, marginBottom: u * 3 }}>
           <Avatar photoURL={c.photo} initials={initialsOf(c.name)} seed={c.uid} size={u * size} />
           <Text style={{ color: t.text, fontSize: u * 4, fontWeight: '700', marginTop: u * 1.5 }} numberOfLines={1}>{c.name}</Text>
         </View>
       ))}
+      {shown.length < crew.length ? (
+        <View style={{ width, height: u * size, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: t.muted, fontSize: u * 5, fontWeight: '800' }}>+{crew.length - shown.length}</Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -266,7 +274,7 @@ export default function StoryScreen({ navigation, route }: Props) {
               <Heading t={t} u={u} kicker={nightLabel(id)} title="Last night" />
               <Lines t={t} u={u} compact rows={nightRows(night.venues)} />
               {night.photos[0] ? <View style={{ alignItems: 'center', marginVertical: u * 2 }}><Photo p={night.photos[0]} u={u} w={u * (night.crew.length ? 36 : 52)} settled={s} /></View> : null}
-              {night.crew.length ? (<><Text style={{ color: t.muted, fontSize: u * 4, fontWeight: '700', marginBottom: u * 2 }}>With</Text><Crew t={t} u={u} crew={night.crew} size={13} /></>) : null}
+              {night.crew.length ? (<><Text style={{ color: t.muted, fontSize: u * 4, fontWeight: '700', marginBottom: u * 2 }}>With</Text><Crew t={t} u={u} crew={night.crew} size={13} oneRow /></>) : null}
             </>
           ),
         }]);

@@ -164,7 +164,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean): Sl
       { left: 'Squad nights', right: String(w.deep.squadNights) },
     ]} /></>),
   });
-  if (w.persona) slides.push({ key: 'persona', images: 0, render: (t, u) => (<><Heading t={t} u={u} kicker={label} title="You are" /><Big t={t} u={u} value="" label={w.persona!} /></>) });
+  if (w.persona) slides.push({ key: 'persona', images: 0, render: (t, u) => (<><Heading t={t} u={u} kicker={label} title="You are" /><View style={{ flex: 1, justifyContent: 'center' }}><Text style={{ color: t.accent, fontSize: u * 13, fontWeight: '900' }}>{w.persona}</Text></View></>) });
   const pct = w.percentiles;
   if (pct) {
     slides.push({ key: 'pct', images: 0, render: (t, u) => (<><Heading t={t} u={u} kicker={label} title="Among BarHoppers" /><Lines t={t} u={u} rows={[
@@ -182,6 +182,22 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean): Sl
     ]} /></>),
   });
   return slides;
+}
+
+// Profile's DEV-only "Preview sample Wrapped": every slide without real data.
+function sampleWrapped(annual: boolean): WrappedDoc {
+  return {
+    ownerId: 'sample', period: annual ? '2027' : '2027-11', nights: annual ? 48 : 6,
+    topVenues: [
+      { venueKey: 'a', name: 'Hallmark House', nights: 3 },
+      { venueKey: 'b', name: 'Great Dane', nights: 2 },
+      { venueKey: 'c', name: 'Poison Bar', nights: 1 },
+    ],
+    topPhoto: null,
+    crew: [{ uid: 'x', name: 'Thandi M', photo: null }, { uid: 'y', name: 'Kellen', photo: null }],
+    deep: { distinctVenues: 9, busiestWeekday: 'Friday', latestArrival: '01:40', squadNights: 4 },
+    ...(annual ? { persona: 'The Night Owl', percentiles: { nights: 0.82, venues: 0.67 } } : {}),
+  };
 }
 
 // ── Screen ─────────────────────────────────────────────────────────────────
@@ -237,6 +253,7 @@ export default function StoryScreen({ navigation, route }: Props) {
           ),
         }]);
       }
+      if (__DEV__ && id.startsWith('sample')) return setSlides(wrappedSlides(sampleWrapped(kind === 'year'), null, isPro));
       markRecapSeen(`${kind}:${id}`);
       const w = await readWrapped(uid, id);
       if (!w) return setSlides([]);

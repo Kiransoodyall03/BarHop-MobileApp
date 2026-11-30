@@ -361,6 +361,7 @@ export async function automaticNightsOn(): Promise<boolean> {
 /** Launch and every foreground: flush, refresh the venue list when stale, re-register. */
 export async function onAppActive(): Promise<void> {
   await flushVisitQueue();
+  await rescheduleMorningAfter();
   if (!(await automaticNightsOn())) return;
   const last = await Location.getLastKnownPositionAsync({ maxAge: 30 * 60 * 1000 }).catch(() => null);
   const cache = await readFences();
@@ -370,6 +371,20 @@ export async function onAppActive(): Promise<void> {
   // No hasStartedGeofencingAsync guard: it stays true after Play services drops the fences.
   if (stale) await refreshFenceCandidates(fix).catch((e) => console.warn('[visitService] venue refresh failed:', e));
   else await registerFences(fix);
+}
+
+// Scheduling from a background task is unverified, so every foreground schedules
+// the latest night's recap again (the same identifier replaces a pending one).
+async function rescheduleMorningAfter(): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  const hidden = await readHidden();
+  const mine = (await readVisitState()).recorded.filter((v) => v.id.startsWith(`${uid}_`) && !hidden.venues.includes(v.venueKey));
+  const latest = mine.reduce<VisitTonight | null>((a, v) => (!a || v.arrivedAt > a.arrivedAt ? v : a), null);
+  if (!latest) return;
+  const nightKey = nightKeyOf(latest.arrivedAt);
+  if (hidden.nights.includes(nightKey)) return;
+  await scheduleMorningAfter(nightKey, mine.filter((v) => nightKeyOf(v.arrivedAt) === nightKey).map((v) => v.venueName));
 }
 
 /** Sign-out: stop tracking and forget this account's visit data on the device. */

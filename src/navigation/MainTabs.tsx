@@ -1,4 +1,11 @@
 import React, { useEffect } from 'react';
+import { AppState } from 'react-native';
+import * as Notifications from 'expo-notifications';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { RootStackParamList } from './AppNavigator';
+import { onAppActive, saveHiddenLocally } from '../services/visitService';
+import { unseenCount, useRecaps, useRecapsRefresh } from '../hooks/useRecaps';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -102,7 +109,38 @@ function FriendsStackNavigator() {
 
 export default function MainTabs() {
   const { colors } = useTheme();
-  const uid = useAuth().user?.uid ?? null;
+  const { user, profile } = useAuth();
+  const uid = user?.uid ?? null;
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const badge = unseenCount(useRecaps());
+  const response = Notifications.useLastNotificationResponse();
+  useRecapsRefresh(uid);
+
+  // Visits: flush the queue and re-register fences at launch and on every foreground.
+  useEffect(() => {
+    if (!uid) return;
+    const run = () => onAppActive().catch((error) => console.warn('[MainTabs] visit refresh failed:', error));
+    run();
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && run());
+    return () => sub.remove();
+  }, [uid]);
+
+  // The background tasks read hides from the device, not from the profile.
+  useEffect(() => {
+    if (profile) saveHiddenLocally(profile.recapHidden).catch(() => undefined);
+  }, [profile?.recapHidden]);
+
+  // A tapped recap notification opens its card once, on cold and warm starts.
+  useEffect(() => {
+    const data = response?.notification.request.content.data as { type?: string; nightKey?: string; period?: string } | undefined;
+    const story: RootStackParamList['Story'] | null =
+      data?.type === 'night' && data.nightKey ? { kind: 'night' as const, id: data.nightKey }
+      : (data?.type === 'month' || data?.type === 'year') && data.period ? { kind: data.type, id: data.period }
+      : null;
+    if (!story) return; // other notification types aren't ours to clear
+    Notifications.clearLastNotificationResponseAsync().catch(() => undefined);
+    navigation.navigate('Story', story);
+  }, [response, navigation]);
 
   // The taste store follows the signed-in user; the deck's remote config and
   // popularity scores warm up here so the first deck build has them.
@@ -151,7 +189,7 @@ export default function MainTabs() {
       <Tab.Screen
         name="ProfileTab"
         component={ProfileStackNavigator}
-        options={{ title: 'Profile' }}
+        options={{ title: 'Profile', tabBarBadge: badge > 0 ? badge : undefined }}
       />
     </Tab.Navigator>
     <OneTimeNotices />

@@ -28,6 +28,7 @@ import { useIsFocused } from '@react-navigation/native';
 import { removeSampleVenues, seedSampleVenues } from '../../dev/sampleVenues';
 import { useConsumerSubscription } from '../../hooks/useConsumerSubscription';
 import RedeemCodeModal from '../../components/RedeemCodeModal';
+import WrappedProfileSection from '../../components/WrappedProfileSection';
 import ProUpsellModal from '../../components/ProUpsellModal';
 import { tasteStore, useTaste } from '../../services/tasteStore';
 import { resetGate } from '../../deck/records';
@@ -312,6 +313,8 @@ export default function ProfileScreen({ navigation }: Props) {
         </View>
       </View>
 
+      <WrappedProfileSection styles={styles} />
+
       {/* Subscription — top of the list so it's the first thing a free user
           sees. Pro users get a manage path instead (required by Play). */}
       <View style={styles.section}>
@@ -534,6 +537,22 @@ export default function ProfileScreen({ navigation }: Props) {
             <View style={styles.rowBody}>
               <Text style={styles.rowTitle}>Remove sample venues</Text>
               <Text style={styles.rowSubtitle}>Deletes this account&apos;s seeded venues</Text>
+            </View>
+          </Pressable>
+          <View style={styles.divider} />
+          <Pressable style={styles.row} onPress={() => rootNavigation.navigate('Story', { kind: 'month', id: 'sample' })}>
+            <Ionicons name="sparkles-outline" size={22} color={colors.accent} />
+            <View style={styles.rowBody}>
+              <Text style={styles.rowTitle}>Preview sample Wrapped</Text>
+              <Text style={styles.rowSubtitle}>Dev only — monthly slides with made-up numbers</Text>
+            </View>
+          </Pressable>
+          <View style={styles.divider} />
+          <Pressable style={styles.row} onPress={() => rootNavigation.navigate('Story', { kind: 'year', id: 'sample' })}>
+            <Ionicons name="sparkles-outline" size={22} color={colors.accent} />
+            <View style={styles.rowBody}>
+              <Text style={styles.rowTitle}>Preview sample annual Wrapped</Text>
+              <Text style={styles.rowSubtitle}>Dev only — persona and percentiles</Text>
             </View>
           </Pressable>
         </View>

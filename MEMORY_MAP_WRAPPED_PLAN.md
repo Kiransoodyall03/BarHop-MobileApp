@@ -151,7 +151,7 @@ The build splits into two slices that share almost no files, so two developers c
 - Release: the Didit and ORS secrets and account setup, and the ORS spot-check, which comes before any route code.
 
 **Contracts (agreed in slice 0, changed only by agreement)**
-1. Slice A exports from `visitService.ts`: `visitsTonight(): Promise<{id, venueKey, source, arrivedAt}[]>`, `checkIn(): Promise<void>`, `flushVisitQueue(): Promise<void>`, and `isVisitVerified` from `src/utils/visits.ts`. Slice B's FAB (step 10) and `postMemory` (step 8) call only these.
+1. Slice A exports from `visitService.ts`: `visitsTonight(): Promise<VisitTonight[]>` (`{id, venueKey, venueName, source, arrivedAt}`), `checkInOptions(): Promise<VisitVenue[]>` (throws `CheckInError` with a user-facing message), `checkIn(venue): Promise<void>`, `flushVisitQueue(): Promise<void>`, and `isVisitVerified` from `src/utils/visits.ts`. Slice B's FAB (step 10) shows its own picker over `checkInOptions()`, because an Android alert holds only 3 buttons; `postMemory` (step 8) calls `flushVisitQueue`. Slice B also shows `WrappedLocationSheet` the first time the map opens, when `shouldAskForAutomaticNights()` (`WrappedProfileSection.tsx`) is true. (Changed 2026-11-30 while building slice A.)
 2. Slice A's `StoryScreen` takes `{kind: 'photo' | 'bundle' | 'night' | 'month' | 'year', id}`. Slice B only navigates to it, with `photo` (a memory id) and `bundle` (`{venueKey}_{nightKey}`), and never renders cards itself.
 3. Both slices read the memory doc shape in the Data model. Slice B owns its writes; Slice A's Wrapped builder and morning-after card only read it.
 

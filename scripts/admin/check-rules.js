@@ -268,6 +268,43 @@ async function main() {
   );
 
   // ── Memory Map + Wrapped, slice A checks (visits, wrapped) ──
+  {
+    const { Timestamp } = require('firebase/firestore');
+    const now = Date.now();
+    const visit = (uid, extra = {}) => ({
+      ownerId: uid, venueKey: 'fsq123', venueName: 'Hallmark', nightKey: '2026-11-27',
+      arrivedAt: Timestamp.fromMillis(now - 20 * 60e3), verifiedAt: Timestamp.fromMillis(now), source: 'dwell', squadId: null, ...extra,
+    });
+    const vref = (db, uid, key = 'fsq123') => doc(db, 'visits', `${uid}_${key}_2026-11-27`);
+    await expect('owner gets their own visit before it exists', true, () => getDoc(vref(host.db, host.uid)));
+    await expect('a valid dwell visit', true, () => setDoc(vref(host.db, host.uid), visit(host.uid)));
+    await expect('a check-in visit with arrivedAt == verifiedAt', true, () =>
+      setDoc(vref(host.db, host.uid, 'fsq456'), visit(host.uid, { venueKey: 'fsq456', source: 'checkin', arrivedAt: Timestamp.fromMillis(now) })));
+    await expect('owner lists their visits for a night', true, () =>
+      getDocs(query(collection(host.db, 'visits'), where('ownerId', '==', host.uid), where('nightKey', '==', '2026-11-27'))));
+    await expect('another user gets your visit', false, () => getDoc(vref(stranger.db, host.uid)));
+    await expect('another user lists your visits', false, () =>
+      getDocs(query(collection(stranger.db, 'visits'), where('ownerId', '==', host.uid))));
+    await expect('a visit for another uid', false, () => setDoc(vref(stranger.db, host.uid, 'fsq789'), visit(host.uid, { venueKey: 'fsq789' })));
+    await expect('a visit whose id does not match', false, () => setDoc(vref(host.db, host.uid, 'other'), visit(host.uid)));
+    await expect('a dwell under 15 min', false, () =>
+      setDoc(vref(host.db, host.uid, 'fsq999'), visit(host.uid, { venueKey: 'fsq999', arrivedAt: Timestamp.fromMillis(now - 10 * 60e3) })));
+    await expect('a visit backdated more than 7 days', false, () =>
+      setDoc(vref(host.db, host.uid, 'fsq998'), visit(host.uid, { venueKey: 'fsq998', arrivedAt: Timestamp.fromMillis(now - 9 * 86400e3), verifiedAt: Timestamp.fromMillis(now - 8 * 86400e3) })));
+    await expect('a visit carrying coordinates', false, () =>
+      setDoc(vref(host.db, host.uid, 'fsq997'), visit(host.uid, { venueKey: 'fsq997', lat: -26.1 })));
+    await expect('rewriting a visit', false, () => setDoc(vref(host.db, host.uid), visit(host.uid, { venueName: 'Edited' })));
+
+    await emulatorRequest('PATCH', `/v1/projects/${PROJECT_ID}/databases/(default)/documents/wrapped/${host.uid}_2027-11`, {
+      fields: { ownerId: { stringValue: host.uid }, period: { stringValue: '2027-11' }, nights: { integerValue: '3' } },
+    });
+    await expect('owner gets their Wrapped', true, () => getDoc(doc(host.db, 'wrapped', `${host.uid}_2027-11`)));
+    await expect('another user gets your Wrapped', false, () => getDoc(doc(stranger.db, 'wrapped', `${host.uid}_2027-11`)));
+    await expect('a client writes a Wrapped', false, () => setDoc(doc(host.db, 'wrapped', `${host.uid}_2027-12`), { ownerId: host.uid }));
+    await expect('a client lists wrapped', false, () => getDocs(query(collection(host.db, 'wrapped'), where('ownerId', '==', host.uid))));
+    await expect('owner saves recapHidden and notify', true, () =>
+      setDoc(doc(host.db, 'users', host.uid), { recapHidden: { venues: arrayUnion('fsq123') }, notify: { monthly: false } }, { merge: true }));
+  }
 
   // ── Memory Map + Wrapped, slice B checks (memories, likes, links, reports, friendships) ──
 

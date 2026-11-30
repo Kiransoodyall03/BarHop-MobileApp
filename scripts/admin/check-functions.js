@@ -152,7 +152,7 @@ const place = {
   });
   const me = built.me;
   assert.strictEqual(me.nights, 3); // hidden venue and the mismatched visit are left out
-  assert.deepStrictEqual(me.topVenues[0], { venueKey: 'bar1', name: 'BAR1', nights: 2 });
+  assert.deepStrictEqual(me.topVenues[0], { venueKey: 'bar1', name: 'BAR1', nights: 2, nightKeys: ['2026-11-06', '2026-11-13'] });
   assert.deepStrictEqual(me.topPhoto, { memoryId: 'mine' }); // own and public, never a friend's or a private one
   assert.deepStrictEqual(me.crew.map((c) => c.uid), ['fr']); // 'late' became a friend after the shared night
   assert.strictEqual(me.deep.latestArrival, '01:30'); // 01:30 counts as later than 23:30
@@ -175,7 +175,26 @@ const place = {
   // Percentiles: 30 users with 1..30 nights; ties share a value.
   const values = Array.from({ length: 30 }, (_, i) => i + 1);
   assert.strictEqual(wr.percentileRank(values, 30), 29 / 30);
-  assert.strictEqual(wr.percentileRank([...values.slice(0, 29), 29], 29), wr.percentileRank([...values.slice(0, 29), 29], 29));
+  const tied = [...values.slice(0, 28), 29, 29]; // two users tied on 29 nights
+  assert.strictEqual(wr.percentileRank(tied, 29), 28 / 30);
+
+  // A hidden NIGHT leaves my stats, my crew, and the crew of a friend whose only overlap it was.
+  const hid = wr.buildWrapped({
+    period: '2026-11', annual: false,
+    visits: [
+      v('me', 'bar1', '2026-11-06', '22:00'), v('me', 'bar1', '2026-11-13', '22:00'), v('me', 'bar2', '2026-11-20', '22:00'),
+      v('pal', 'bar2', '2026-11-20', '22:30'), v('pal', 'bar3', '2026-11-27', '22:00'), // only overlap: the night I hide
+    ],
+    memories: [], hiddenByUid: { me: { nights: ['2026-11-20'] } },
+    friendships: { me_pal: { status: 'accepted', acceptedAt: 0, profiles: { me: { displayName: 'Me' }, pal: { displayName: 'Pal' } } } },
+  });
+  assert.strictEqual(hid.me.nights, 2);
+  assert.deepStrictEqual(hid.me.nightKeys, ['2026-11-06', '2026-11-13']);
+  assert.deepStrictEqual(hid.me.topVenues.map((x) => x.venueKey), ['bar1']);
+  assert.deepStrictEqual(hid.me.crew, []);
+  assert.deepStrictEqual(hid.pal.crew, []);
+  assert.deepStrictEqual(me.topVenues[0].nightKeys, ['2026-11-06', '2026-11-13']); // lets the phone drop a night hidden later
+  assert.deepStrictEqual(me.crew[0].nightKeys, ['2026-11-06', '2026-11-13']);
   assert.strictEqual(wr.percentileRank(values.slice(0, 29), 29), null);
 
   // Minimum 2 nights for a Wrapped.

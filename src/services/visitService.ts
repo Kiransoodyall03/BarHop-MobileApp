@@ -10,7 +10,7 @@ import { auth, db } from '../firebase/config';
 import { nightKeyOf } from '../deck/time';
 import { featuresOf } from '../deck/features';
 import { fetchReachVenues, loadReach } from './venueService';
-import { scheduleMorningAfter } from './pushService';
+import { MORNING_AFTER_OFF_KEY, cancelMorningAfter, scheduleMorningAfter } from './pushService';
 import {
   FENCE_RADIUS_M,
   VISIT_MAX_AGE_MS,
@@ -31,6 +31,7 @@ export interface VisitTonight {
   venueName: string;
   source: VisitSource;
   arrivedAt: number; // ms since epoch
+  sensitive?: boolean; // LGBTQ+ or adult venue: never named in a notification or next to a crew
 }
 
 // ── Device storage ─────────────────────────────────────────────────────────
@@ -58,6 +59,7 @@ export interface VisitState {
   ring: { centre: Point; radiusM: number } | null;
   candidate: DwellCandidate | null;
   lastNearAt: number;
+  clearFix?: boolean; // the last accurate fix was clear of every fence
   recorded: VisitTonight[]; // last 7 days, so the FAB works offline
 }
 
@@ -122,7 +124,7 @@ export const visitIdFor = (uid: string, venueKey: string, nightKey: string) => `
  * is ignored (ids are deterministic).
  */
 export async function recordVisit(input: {
-  venue: Pick<VisitVenue, 'venueKey' | 'name'>;
+  venue: Pick<VisitVenue, 'venueKey' | 'name'> & { sensitive?: boolean };
   source: VisitSource;
   arrivedAt: number;
   verifiedAt: number;
@@ -144,7 +146,7 @@ export async function recordVisit(input: {
     const cutoff = Date.now() - VISIT_MAX_AGE_MS;
     state.recorded = [
       ...state.recorded.filter((v) => v.arrivedAt > cutoff),
-      { id, venueKey: input.venue.venueKey, venueName: input.venue.name, source: input.source, arrivedAt: input.arrivedAt },
+      { id, venueKey: input.venue.venueKey, venueName: input.venue.name, source: input.source, arrivedAt: input.arrivedAt, sensitive: input.venue.sensitive },
     ];
     await Promise.all([writeJson(QUEUE_KEY, queue), writeVisitState(state)]);
     return true;
@@ -152,12 +154,7 @@ export async function recordVisit(input: {
   if (!added) return;
 
   await flushVisitQueue();
-  const hidden = await readHidden();
-  if (hidden.nights.includes(nightKey)) return;
-  const names = (await readVisitState()).recorded
-    .filter((v) => nightKeyOf(v.arrivedAt) === nightKey && !hidden.venues.includes(v.venueKey))
-    .map((v) => v.venueName);
-  if (names.length) await scheduleMorningAfter(nightKey, names);
+  await rescheduleMorningAfter();
 }
 
 /**
@@ -247,14 +244,18 @@ export async function ensurePreciseLocation(): Promise<boolean> {
  */
 export async function checkInOptions(): Promise<VisitVenue[]> {
   if (!(await ensurePreciseLocation())) throw new CheckInError('Location permission is off.');
-  const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+  const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).catch(() => {
+    throw new CheckInError("Can't get a precise fix here. Turn on Wi-Fi and try again.");
+  });
   if (pos.coords.accuracy == null || pos.coords.accuracy > VISIT_RADIUS_M) {
     throw new CheckInError("Can't get a precise fix here. Turn on Wi-Fi and try again.");
   }
   const fix = { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
   let cache = await readFences();
   if (!cache || metersBetween(cache.centre, fix) > 2000) {
-    await refreshFenceCandidates(fix);
+    await refreshFenceCandidates(fix).catch(() => {
+      if (!cache) throw new CheckInError("Can't load nearby venues. Check your signal and try again.");
+    });
     cache = await readFences();
   }
   const options = venuesWithin(fix, cache?.venues ?? [], VISIT_RADIUS_M);
@@ -299,6 +300,8 @@ export async function refreshFenceCandidates(fix: Point): Promise<void> {
     })
     .sort((a, b) => metersBetween(fix, a) - metersBetween(fix, b))
     .slice(0, MAX_FENCE_VENUES);
+  // Venue loading falls back to [] on network errors: keep the old list rather than save an empty one as fresh.
+  if (reach.districtIds.length === 0 || venues.length === 0) throw new Error('venue list came back empty');
   await locked(() => writeJson(FENCES_KEY, { at: now, centre: fix, venues } satisfies FenceCache));
   await registerFences(fix);
 }
@@ -369,13 +372,20 @@ export async function onAppActive(): Promise<void> {
   if (!fix) return;
   const stale = !cache || Date.now() - cache.at > 24 * 60 * 60 * 1000 || metersBetween(cache.centre, fix) > 2000;
   // No hasStartedGeofencingAsync guard: it stays true after Play services drops the fences.
-  if (stale) await refreshFenceCandidates(fix).catch((e) => console.warn('[visitService] venue refresh failed:', e));
+  if (stale) {
+    await refreshFenceCandidates(fix).catch((e) => {
+      console.warn('[visitService] venue refresh failed:', e);
+      return registerFences(fix); // re-arm the old list
+    });
+  }
   else await registerFences(fix);
 }
 
 // Scheduling from a background task is unverified, so every foreground schedules
 // the latest night's recap again (the same identifier replaces a pending one).
-async function rescheduleMorningAfter(): Promise<void> {
+// Cancels first, so a night or venue hidden since is never announced.
+export async function rescheduleMorningAfter(): Promise<void> {
+  await cancelMorningAfter();
   const uid = auth.currentUser?.uid;
   if (!uid) return;
   const hidden = await readHidden();
@@ -384,12 +394,18 @@ async function rescheduleMorningAfter(): Promise<void> {
   if (!latest) return;
   const nightKey = nightKeyOf(latest.arrivedAt);
   if (hidden.nights.includes(nightKey)) return;
-  await scheduleMorningAfter(nightKey, mine.filter((v) => nightKeyOf(v.arrivedAt) === nightKey).map((v) => v.venueName));
+  // Sensitive venues are never named; a night with only those gets the generic text.
+  const names = mine.filter((v) => nightKeyOf(v.arrivedAt) === nightKey && !v.sensitive).map((v) => v.venueName);
+  await scheduleMorningAfter(nightKey, names);
 }
 
-/** Sign-out: stop tracking and forget this account's visit data on the device. */
+/**
+ * Sign-out: stop tracking and forget this account's visit data on the device.
+ * The queue stays: its entries carry their ownerId, a flush only sends the
+ * signed-in user's, and a visit that never reached the server isn't lost.
+ */
 export async function clearVisitDataOnDevice(): Promise<void> {
   const TaskManager = await import('expo-task-manager');
   await TaskManager.unregisterAllTasksAsync().catch(() => undefined);
-  await locked(() => AsyncStorage.multiRemove(VISIT_STORAGE_KEYS));
+  await locked(() => AsyncStorage.multiRemove([...VISIT_STORAGE_KEYS.filter((k) => k !== QUEUE_KEY), MORNING_AFTER_OFF_KEY]));
 }

@@ -138,10 +138,11 @@ function buildWrapped({period, annual, visits, memories, hiddenByUid, friendship
     stats.set(uid, {
       own,
       nights: nights.size,
+      nightKeys: [...nights].sort(),
       visitCount: own.length,
       distinctVenues: venueNights.size,
       topVenueNights: ranked[0] ? ranked[0][1].size : 0,
-      topVenues: ranked.slice(0, TOP_VENUES).map(([venueKey, n]) => ({venueKey, name: names.get(venueKey), nights: n.size})),
+      topVenues: ranked.slice(0, TOP_VENUES).map(([venueKey, n]) => ({venueKey, name: names.get(venueKey), nights: n.size, nightKeys: [...n].sort()})),
       busiestWeekday: [...weekdayCounts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null,
       latestArrival: latest ? new Date(ms(latest.arrivedAt) + SAST_OFFSET_MS).toISOString().slice(11, 16) : null,
       lateArrivals: own.filter((v) => ms(v.arrivedAt) - nightStartMs(v.nightKey) >= NIGHT_OWL_MS).length,
@@ -176,15 +177,17 @@ function buildWrapped({period, annual, visits, memories, hiddenByUid, friendship
     const crew = [...shared]
         .sort((a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0]))
         .slice(0, CREW_MAX)
-        .map(([other]) => {
+        .map(([other, sharedNights]) => {
           const p = (friendships[pairId(uid, other)].profiles || {})[other] || {};
-          return {uid: other, name: p.displayName || "A friend", photo: p.photoURL || null};
+          return {uid: other, name: p.displayName || "A friend", photo: p.photoURL || null, nightKeys: [...sharedNights].sort()};
         });
 
     const doc = {
       ownerId: uid,
       period,
       nights: s.nights,
+      // Night keys let the owner's phone drop a night hidden after this build (the year is never rebuilt).
+      nightKeys: s.nightKeys,
       topVenues: s.topVenues,
       topPhoto: top ? {memoryId: top.id} : null,
       crew,
@@ -247,8 +250,13 @@ async function runWrapped(db, period, {push = false, teaser = false} = {}) {
 
   const docs = buildWrapped({period, annual, visits, memories, hiddenByUid, friendships});
   const writer = db.bulkWriter();
+  // A user who dropped below MIN_NIGHTS (say, by hiding a night) loses the old doc, or it would keep that night.
+  for (const uid of uids) {
+    if (!docs[uid]) writer.delete(db.collection("wrapped").doc(`${uid}_${period}`)).catch((e) => logger.error("wrapped delete failed", {uid, error: String(e)}));
+  }
   for (const [uid, d] of Object.entries(docs)) {
-    writer.set(db.collection("wrapped").doc(`${uid}_${period}`), {...d, createdAt: admin.firestore.FieldValue.serverTimestamp()});
+    writer.set(db.collection("wrapped").doc(`${uid}_${period}`), {...d, createdAt: admin.firestore.FieldValue.serverTimestamp()})
+        .catch((e) => logger.error("wrapped write failed", {uid, error: String(e)}));
   }
   await writer.close();
   logger.info("publishWrapped built", {period, users: Object.keys(docs).length, push});

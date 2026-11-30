@@ -77,9 +77,11 @@ TaskManager.defineTask<{ locations: Location.LocationObject[] }>(VISIT_FIX_TASK,
         const venue = venues.find((v) => v.venueKey === r.due!.venueKey);
         if (venue) found.push({ venue, source: 'dwell', arrivedAt: r.due.firstAt, verifiedAt: r.due.lastAt });
       }
-      if (shouldStopUpdates(fix, venues, state.lastNearAt)) {
+      const s = shouldStopUpdates(fix, venues, state.lastNearAt, state.clearFix ?? false);
+      state.clearFix = s.clear;
+      if (s.stop) {
         stopNow = true;
-        state = { ...state, candidate: null };
+        state = { ...state, candidate: null, clearFix: false };
         break;
       }
     }

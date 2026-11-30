@@ -66,11 +66,11 @@ function Big({ t, u, value, label }: { t: CardTheme; u: number; value: string; l
   );
 }
 
-function Lines({ t, u, rows }: { t: CardTheme; u: number; rows: { left: string; right?: string }[] }) {
+function Lines({ t, u, rows, compact }: { t: CardTheme; u: number; rows: { left: string; right?: string }[]; compact?: boolean }) {
   return (
     <View>
       {rows.map((r, i) => (
-        <View key={i} style={{ flexDirection: 'row', justifyContent: 'space-between', backgroundColor: t.panel, borderRadius: u * 3, padding: u * 4, marginBottom: u * 2.5 }}>
+        <View key={i} style={{ flexDirection: 'row', justifyContent: 'space-between', backgroundColor: t.panel, borderRadius: u * 3, padding: u * (compact ? 2.6 : 4), marginBottom: u * (compact ? 1.6 : 2.5) }}>
           <Text style={{ color: t.text, fontSize: u * 5, fontWeight: '800', flex: 1 }} numberOfLines={1}>{r.left}</Text>
           {r.right ? <Text style={{ color: t.muted, fontSize: u * 4.4, fontWeight: '700', marginLeft: u * 2 }}>{r.right}</Text> : null}
         </View>
@@ -93,18 +93,24 @@ function Photo({ p, u, w, settled }: { p: CardPhoto; u: number; w: number; settl
   );
 }
 
-function Crew({ t, u, crew }: { t: CardTheme; u: number; crew: CrewMember[] }) {
+function Crew({ t, u, crew, size = 18 }: { t: CardTheme; u: number; crew: CrewMember[]; size?: number }) {
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
       {crew.map((c) => (
-        <View key={c.uid} style={{ alignItems: 'center', width: u * 28, marginBottom: u * 4 }}>
-          <Avatar photoURL={c.photo} initials={initialsOf(c.name)} seed={c.uid} size={u * 18} />
+        <View key={c.uid} style={{ alignItems: 'center', width: u * (size + 10), marginBottom: u * 3 }}>
+          <Avatar photoURL={c.photo} initials={initialsOf(c.name)} seed={c.uid} size={u * size} />
           <Text style={{ color: t.text, fontSize: u * 4, fontWeight: '700', marginTop: u * 1.5 }} numberOfLines={1}>{c.name}</Text>
         </View>
       ))}
     </View>
   );
 }
+
+// At most 3 venue rows: a longer night ends with "+ N more" so the card never overflows.
+const nightRows = (venues: { name: string }[]) =>
+  venues.length <= 3
+    ? venues.map((v) => ({ left: v.name }))
+    : [...venues.slice(0, 2).map((v) => ({ left: v.name })), { left: `+ ${venues.length - 2} more` }];
 
 // ── Slide builders ─────────────────────────────────────────────────────────
 
@@ -213,7 +219,7 @@ export default function StoryScreen({ navigation, route }: Props) {
   const { width: screenW, height: screenH } = useWindowDimensions();
   const cardW = Math.min(screenW - 32, ((screenH - insets.top - insets.bottom - 150) * 9) / 16);
 
-  const [slides, setSlides] = useState<Slide[] | null>(null);
+  const [slides, setSlidesState] = useState<Slide[] | null>(null);
   const [index, setIndex] = useState(0);
   const [settled, setSettled] = useState<Record<string, number>>({});
   const [theme, setTheme] = useState<CardThemeName>('sodium');
@@ -222,7 +228,19 @@ export default function StoryScreen({ navigation, route }: Props) {
   const [sharing, setSharing] = useState(false);
   const cardRef = useRef<View>(null);
 
+  // Friendship snapshots replace the array on every update (a push-token refresh,
+  // say), so the reload keys on the friend ids and reads the array through a ref.
+  const friendsRef = useRef(friends);
+  friendsRef.current = friends;
+  const friendKey = friends.map((f) => f.id).sort().join();
+  const loadSeq = useRef(0);
+
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    const setSlides = (s: Slide[]) => {
+      if (seq === loadSeq.current) setSlidesState(s); // a slower, older load never overwrites a newer one
+    };
+    const friends = friendsRef.current;
     const uid = user?.uid;
     if (!uid) return setSlides([]);
     try {
@@ -246,9 +264,9 @@ export default function StoryScreen({ navigation, route }: Props) {
           render: (t, u, s) => (
             <>
               <Heading t={t} u={u} kicker={nightLabel(id)} title="Last night" />
-              <Lines t={t} u={u} rows={night.venues.map((v) => ({ left: v.name }))} />
-              {night.photos[0] ? <View style={{ alignItems: 'center', marginVertical: u * 2 }}><Photo p={night.photos[0]} u={u} w={u * 52} settled={s} /></View> : null}
-              {night.crew.length ? (<><Text style={{ color: t.muted, fontSize: u * 4, fontWeight: '700', marginBottom: u * 2 }}>With</Text><Crew t={t} u={u} crew={night.crew} /></>) : null}
+              <Lines t={t} u={u} compact rows={nightRows(night.venues)} />
+              {night.photos[0] ? <View style={{ alignItems: 'center', marginVertical: u * 2 }}><Photo p={night.photos[0]} u={u} w={u * (night.crew.length ? 36 : 52)} settled={s} /></View> : null}
+              {night.crew.length ? (<><Text style={{ color: t.muted, fontSize: u * 4, fontWeight: '700', marginBottom: u * 2 }}>With</Text><Crew t={t} u={u} crew={night.crew} size={13} /></>) : null}
             </>
           ),
         }]);
@@ -263,13 +281,15 @@ export default function StoryScreen({ navigation, route }: Props) {
       console.warn('[StoryScreen] load failed:', error);
       setSlides([]);
     }
-  }, [kind, id, user?.uid, friends, isPro]);
+  }, [kind, id, user?.uid, friendKey, isPro]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const slide = slides?.[index];
+  // A reload can drop slides (a friend removed, a venue hidden): stay inside the new list.
+  const at = slides ? Math.max(0, Math.min(index, slides.length - 1)) : 0;
+  const slide = slides?.[at];
   const ready = !!slide && (settled[slide.key] ?? 0) >= slide.images;
   const onSettled = useCallback(() => {
     if (slide) setSettled((s) => ({ ...s, [slide.key]: (s[slide.key] ?? 0) + 1 }));
@@ -277,7 +297,7 @@ export default function StoryScreen({ navigation, route }: Props) {
 
   function step(delta: number) {
     if (!slides) return;
-    const next = index + delta;
+    const next = at + delta;
     if (next < 0) return;
     if (next >= slides.length) return navigation.goBack();
     setSettled((s) => ({ ...s, [slides[next].key]: 0 }));
@@ -324,7 +344,7 @@ export default function StoryScreen({ navigation, route }: Props) {
     <View style={[styles.root, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}>
       <View style={styles.topBar}>
         <View style={styles.progress}>
-          {(slides ?? []).map((s, i) => <View key={s.key} style={[styles.dash, i <= index && styles.dashOn]} />)}
+          {(slides ?? []).map((s, i) => <View key={s.key} style={[styles.dash, i <= at && styles.dashOn]} />)}
         </View>
         <Pressable onPress={() => navigation.goBack()} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
           <Ionicons name="close" size={26} color={colors.text} />

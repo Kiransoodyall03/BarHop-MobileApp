@@ -53,9 +53,13 @@ export function runVisitCases(): void {
     feed(sensitive, [fix(20, 0), fix(20, 20)]).due.length === 0,
   );
 
-  check('visits: an accurate fix clear of every fence stops updates', shouldStopUpdates(fix(400, 10), strip, 0));
-  check('visits: a fix inside a fence keeps updates', !shouldStopUpdates(fix(100, 10), strip, 0));
-  check('visits: 2 h with nothing near stops updates', shouldStopUpdates(fix(100, 121), strip, 0));
+  // A car park 170 m out: the first clear fix must not stop updates, or the user walks in unseen.
+  const first = shouldStopUpdates(fix(400, 10), strip, 0, false);
+  check('visits: one clear fix keeps updates', !first.stop && first.clear);
+  check('visits: two clear fixes in a row stop updates', shouldStopUpdates(fix(400, 15), strip, 0, first.clear).stop);
+  check('visits: a fix inside a fence resets the clear count', !shouldStopUpdates(fix(100, 15), strip, 0, true).clear);
+  check('visits: an inaccurate fix keeps the clear count', shouldStopUpdates(fix(400, 15, 80), strip, 0, true).clear);
+  check('visits: 2 h with nothing near stops updates', shouldStopUpdates(fix(100, 121), strip, 0, false).stop);
   check('visits: a 400 m fix leaves a 300 m ring', needsRecentre(BASE, 300, at(400)));
   check('visits: ring is at least 300 m', ringRadiusFor(BASE, [at(50)]) === 300);
 }

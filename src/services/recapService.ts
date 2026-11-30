@@ -4,7 +4,7 @@
 import { arrayRemove, arrayUnion, collection, doc, getDoc, getDocs, query, setDoc, where } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { friendUidOf, type FriendshipWithId } from '../types';
-import { applyHiddenToFences, flushVisitQueue, readFences, readHidden, saveHiddenLocally } from './visitService';
+import { applyHiddenToFences, flushVisitQueue, readFences, readHidden, readVisitState, rescheduleMorningAfter, saveHiddenLocally } from './visitService';
 
 const CREW_MAX = 5;
 const FLUSH_CAP_MS = 8000;
@@ -13,6 +13,7 @@ export interface CrewMember {
   uid: string;
   name: string;
   photo: string | null;
+  nightKeys?: string[]; // Wrapped only: the nights shared with this friend
 }
 
 export interface CardPhoto {
@@ -36,7 +37,8 @@ export interface WrappedDoc {
   ownerId: string;
   period: string; // 'YYYY-MM' or 'YYYY'
   nights: number;
-  topVenues: { venueKey: string; name: string; nights: number }[];
+  nightKeys?: string[]; // absent on docs built before 2026-11-30
+  topVenues: { venueKey: string; name: string; nights: number; nightKeys?: string[] }[];
   topPhoto: { memoryId: string } | null;
   crew: CrewMember[];
   deep: { distinctVenues: number; busiestWeekday: string | null; latestArrival: string | null; squadNights: number };
@@ -121,8 +123,11 @@ export async function buildNightRecap(
 
   // A shared card must never place a friend at an LGBTQ+ or adult venue. An
   // unknown venue counts as sensitive, so the card errs towards no names.
-  const cache = await readFences();
-  const sensitive = [...venueKeys].some((k) => cache?.venues.find((v) => v.venueKey === k)?.sensitive !== false);
+  // The flag is read from the visit as recorded, since the venue cache moves with the user.
+  const [cache, { recorded }] = await Promise.all([readFences(), readVisitState()]);
+  const flagOf = (k: string) =>
+    recorded.find((v) => v.venueKey === k && v.sensitive !== undefined)?.sensitive ?? cache?.venues.find((v) => v.venueKey === k)?.sensitive;
+  const sensitive = [...venueKeys].some((k) => flagOf(k) !== false);
   if (sensitive) return recap;
 
   const byUid = new Map(friends.map((f) => [friendUidOf(f, uid), f]));
@@ -164,33 +169,45 @@ export async function viewWrapped(
   const photo = w.topPhoto ? await ownPhoto(uid, w.topPhoto.memoryId) : null;
   const topPhoto =
     photo && !hidden.venues.includes(photo.venueKey) && !hidden.nights.includes(photo.nightKey) ? photo : null;
+  // Nights hidden after the build drop out here; the year is never rebuilt.
+  // shortcut: deep stats, persona and percentiles keep a hidden night until the next rebuild; store per-night stats if users notice.
+  const shown = (keys: string[] | undefined) => (keys ? keys.filter((n) => !hidden.nights.includes(n)) : undefined);
+  const topVenues = w.topVenues
+    .filter((v) => !hidden.venues.includes(v.venueKey))
+    .map((v) => ({ ...v, nights: shown(v.nightKeys)?.length ?? v.nights }))
+    .filter((v) => v.nights > 0)
+    .sort((a, b) => b.nights - a.nights);
+  const crew = w.crew.filter((c) => friendUids.has(c.uid) && (shown(c.nightKeys)?.length ?? 1) > 0);
   return {
-    doc: {
-      ...w,
-      topVenues: w.topVenues.filter((v) => !hidden.venues.includes(v.venueKey)),
-      crew: w.crew.filter((c) => friendUids.has(c.uid)),
-    },
+    doc: { ...w, nights: shown(w.nightKeys)?.length ?? w.nights, topVenues, crew },
     topPhoto,
   };
 }
 
 /**
  * Hides a venue or a night from every recap and from automatic visits. The
- * device copy updates at once so the fences and the next card follow it.
+ * phone updates first, so an offline hide still takes effect at once; the
+ * profile write syncs whenever the server is reachable.
  */
 export async function hideFromRecaps(uid: string, kind: 'venues' | 'nights', key: string): Promise<void> {
-  await setDoc(doc(db, 'users', uid), { recapHidden: { [kind]: arrayUnion(key) } }, { merge: true });
   const hidden = await readHidden();
   if (!hidden[kind].includes(key)) hidden[kind].push(key);
-  await saveHiddenLocally(hidden);
-  if (kind === 'venues') await applyHiddenToFences().catch(() => undefined);
+  await applyHidden(hidden, kind);
+  setDoc(doc(db, 'users', uid), { recapHidden: { [kind]: arrayUnion(key) } }, { merge: true })
+    .catch((e) => console.warn('[recapService] hide sync failed:', e));
 }
 
 /** Unhides one venue or night (Profile → Hidden from recaps). */
 export async function unhideFromRecaps(uid: string, kind: 'venues' | 'nights', key: string): Promise<void> {
-  await setDoc(doc(db, 'users', uid), { recapHidden: { [kind]: arrayRemove(key) } }, { merge: true });
   const hidden = await readHidden();
   hidden[kind] = hidden[kind].filter((k) => k !== key);
+  await applyHidden(hidden, kind);
+  setDoc(doc(db, 'users', uid), { recapHidden: { [kind]: arrayRemove(key) } }, { merge: true })
+    .catch((e) => console.warn('[recapService] unhide sync failed:', e));
+}
+
+async function applyHidden(hidden: { venues: string[]; nights: string[] }, kind: 'venues' | 'nights'): Promise<void> {
   await saveHiddenLocally(hidden);
   if (kind === 'venues') await applyHiddenToFences().catch(() => undefined);
+  await rescheduleMorningAfter(); // cancels a pending recap for a now-hidden night or venue
 }

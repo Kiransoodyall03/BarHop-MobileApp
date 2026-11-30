@@ -81,11 +81,20 @@ export function nextDwell(
   };
 }
 
-// Background updates stop when an accurate fix is clear of every auto venue's
-// fence, or nothing has been near a bar for 2 h (someone living next to one).
-export function shouldStopUpdates(fix: Fix, venues: VisitVenue[], lastNearAt: number): boolean {
-  if (fix.at - lastNearAt > NEAR_TIMEOUT_MS) return true;
-  return isAccurate(fix) && venuesWithin(fix, venues, FENCE_RADIUS_M).length === 0;
+// Background updates stop after two accurate fixes in a row clear of every auto
+// venue's fence (one alone may come from the car park before you walk in), or
+// when nothing has been near a bar for 2 h (someone living next to one).
+// `clear` is what to pass as prevClear with the next fix.
+export function shouldStopUpdates(
+  fix: Fix,
+  venues: VisitVenue[],
+  lastNearAt: number,
+  prevClear: boolean,
+): { stop: boolean; clear: boolean } {
+  if (fix.at - lastNearAt > NEAR_TIMEOUT_MS) return { stop: true, clear: false };
+  if (!isAccurate(fix)) return { stop: false, clear: prevClear };
+  const clear = venuesWithin(fix, venues, FENCE_RADIUS_M).length === 0;
+  return { stop: clear && prevClear, clear };
 }
 
 export function needsRecentre(centre: Point, ringM: number, fix: Point): boolean {

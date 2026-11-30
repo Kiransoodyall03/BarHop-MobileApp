@@ -4,7 +4,7 @@ import * as Notifications from 'expo-notifications';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from './AppNavigator';
-import { onAppActive, saveHiddenLocally } from '../services/visitService';
+import { applyHiddenToFences, onAppActive, saveHiddenLocally } from '../services/visitService';
 import { unseenCount, useRecaps, useRecapsRefresh } from '../hooks/useRecaps';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -126,9 +126,15 @@ export default function MainTabs() {
   }, [uid]);
 
   // The background tasks read hides from the device, not from the profile.
+  // Re-applied to the fences too: after a sign-in, or a hide made on another
+  // phone, the venue list may have been built before this profile arrived.
+  // Keyed on content: every profile snapshot is a new object, and re-registering
+  // fences on each one would keep firing their initial Enter events.
+  const hiddenKey = profile ? JSON.stringify(profile.recapHidden ?? {}) : null;
   useEffect(() => {
-    if (profile) saveHiddenLocally(profile.recapHidden).catch(() => undefined);
-  }, [profile?.recapHidden]);
+    if (hiddenKey === null) return;
+    saveHiddenLocally(JSON.parse(hiddenKey)).then(applyHiddenToFences).catch(() => undefined);
+  }, [hiddenKey]);
 
   // A tapped recap notification opens its card once, on cold and warm starts.
   useEffect(() => {

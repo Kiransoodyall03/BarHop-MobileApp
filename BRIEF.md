@@ -19,7 +19,7 @@
 Pass = **at least 2 of 3 pilots pay R750/mo (R1,500+ MRR)** and **300+ weekly actives** in the 3 suburbs. Miss = stop spending and rethink. No top-ups.
 
 ## Not doing
-Ads outside the 3 suburbs · Consumer Pro as the main goal · Cape Town or Durban · new features before week 6.
+Ads outside the 3 suburbs · Consumer Pro as the main goal · Cape Town or Durban · new features before week 6, other than Memory Map + Wrapped, which ship as one release (decided 2026-11-28, see `WRAPPED_BRIEF.md`).
 
 ## Never guess
 - Liquor-promo wording: check the ARA code and Meta's alcohol-ad rules before launching any "free drink" creative.

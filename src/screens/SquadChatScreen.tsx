@@ -190,9 +190,8 @@ export default function SquadChatScreen({ navigation, route }: Props) {
           keyExtractor={(m) => m.id}
           renderItem={renderItem}
           contentContainerStyle={styles.list}
-          ListEmptyComponent={
-            <Text style={[styles.empty, styles.flip]}>Say hi and plan the night here.</Text>
-          }
+          // The inverted list flips this back itself; an extra flip mirrors it on Android.
+          ListEmptyComponent={<Text style={styles.empty}>Say hi and plan the night here.</Text>}
         />
       )}
 
@@ -302,7 +301,6 @@ function createStyles(colors: ThemeColors) {
     textMine: { color: colors.onPrimary },
     venue: { color: colors.text, fontSize: 15, fontWeight: '700' },
     empty: { color: colors.textMuted, textAlign: 'center', marginTop: 40 },
-    flip: { transform: [{ scaleY: -1 }] },
     error: { color: colors.danger, textAlign: 'center', paddingHorizontal: 16 },
     inputBar: {
       flexDirection: 'row',

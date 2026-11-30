@@ -565,5 +565,13 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
+
+    // ── Memory Map + Wrapped, slice A (visits, wrapped, users.recapHidden/notify) ──
+    // Blocks go here. See MEMORY_MAP_WRAPPED_PLAN.md, Rules and indexes.
+
+    // ── Memory Map + Wrapped, slice B (memories, likes, nightInvites, nightLinks,
+    //    verifiedUsers, reports, leaderboard, friendCodes, friendships part 2) ──
+    // Blocks go here.
+
   }
 }

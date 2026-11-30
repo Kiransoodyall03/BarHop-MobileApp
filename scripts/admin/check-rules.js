@@ -267,6 +267,10 @@ async function main() {
     setDoc(doc(host.db, 'venues', 'x1'), { ownerId: host.uid, published: false, publishedAt: serverTimestamp() })
   );
 
+  // ── Memory Map + Wrapped, slice A checks (visits, wrapped) ──
+
+  // ── Memory Map + Wrapped, slice B checks (memories, likes, links, reports, friendships) ──
+
   console.log(`\n${failures ? `${failures} FAILED` : 'All rule checks passed'}`);
   process.exit(failures ? 1 : 0);
 }

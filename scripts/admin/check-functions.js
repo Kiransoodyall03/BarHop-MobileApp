@@ -110,4 +110,8 @@ const place = {
   assert.ok(!('lgbtqFriendly' in pub)); // omitted, never false
 }
 
+// ── Memory Map + Wrapped, slice A asserts (publishWrapped) ──
+
+// ── Memory Map + Wrapped, slice B asserts (countReports, publishLeaderboard, Didit, getItineraryRoute) ──
+
 console.log('check-functions: all assertions passed');

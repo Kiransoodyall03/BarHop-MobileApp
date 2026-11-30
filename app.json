@@ -38,7 +38,17 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "BarHop uses your location to show you bars and clubs nearby."
+          "locationWhenInUsePermission": "BarHop uses your location to show you bars and clubs nearby.",
+          "locationAlwaysAndWhenInUsePermission": "BarHop uses your location, including when the app is closed, to record the nights you spend at bars for your Wrapped recap and to unlock photo posts at the venue you are at.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isIosBackgroundLocationEnabled": true
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "BarHop uses your camera to take photos at the venue you are at, and to scan night-link QR codes.",
+          "recordAudioAndroid": false
         }
       ],
       [

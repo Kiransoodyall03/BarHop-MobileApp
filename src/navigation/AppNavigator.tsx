@@ -15,6 +15,10 @@ import TutorialScreen from '../tutorial/TutorialScreen';
 import OnboardingNavigator from './OnboardingNavigator';
 import MainTabs from './MainTabs';
 import SquadChatScreen from '../screens/SquadChatScreen';
+import CaptureScreen from '../screens/CaptureScreen';
+import StoryScreen from '../screens/StoryScreen';
+import LeaderboardScreen from '../screens/LeaderboardScreen';
+import NightLinkScreen from '../screens/NightLinkScreen';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import type { ThemeColors } from '../theme/colors';
 
@@ -31,6 +35,15 @@ export type RootStackParamList = {
   // The same walkthrough, reopened from Profile. Finishing it just closes it.
   TutorialReplay: undefined;
   SquadChat: { squadId: string };
+  // Memory Map + Wrapped. These params are the slice contract: change them
+  // only by agreement (MEMORY_MAP_WRAPPED_PLAN.md, Two-developer slices).
+  Capture: { venueKey: string };
+  // photo: a memory id; bundle: `${venueKey}_${nightKey}`; night: a nightKey;
+  // month: 'YYYY-MM'; year: 'YYYY'.
+  Story: { kind: 'photo' | 'bundle' | 'night' | 'month' | 'year'; id: string };
+  Leaderboard: undefined;
+  // token is set when opened from a barhop://night/{token} link.
+  NightLink: { token?: string } | undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -79,6 +92,18 @@ export default function AppNavigator() {
           <>
             <Stack.Screen name="Main" component={MainTabs} />
             <Stack.Screen name="SquadChat" component={SquadChatScreen} />
+            <Stack.Screen
+              name="Capture"
+              component={CaptureScreen}
+              options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }}
+            />
+            <Stack.Screen
+              name="Story"
+              component={StoryScreen}
+              options={{ presentation: 'fullScreenModal', animation: 'fade' }}
+            />
+            <Stack.Screen name="Leaderboard" component={LeaderboardScreen} />
+            <Stack.Screen name="NightLink" component={NightLinkScreen} />
             {/* Root-level so every tab and modal can reach it via
                 navigation.navigate('Paywall') — React Navigation walks up. */}
             <Stack.Screen

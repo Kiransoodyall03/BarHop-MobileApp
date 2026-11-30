@@ -327,6 +327,11 @@ export interface ConsumerProfile {
   // Expo push token, refreshed on sign-in. Denormalized onto friendship docs
   // so a friend's client can notify them of a match.
   expoPushToken?: string | null;
+  // Venues (venueKey) and nights (nightKey) left out of every recap and of
+  // automatic visits. Written only by the owner.
+  recapHidden?: { venues?: string[]; nights?: string[] };
+  // Server push opt-outs read by publishWrapped; absent = on.
+  notify?: { monthly?: boolean; annual?: boolean };
   // Paid subscription tier — written ONLY by the revenueCatWebhook Cloud
   // Function after Google Play confirms a purchase. Absent = free.
   consumerTier?: ConsumerTier;

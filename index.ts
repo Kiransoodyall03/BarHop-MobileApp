@@ -1,3 +1,5 @@
+// Must stay first: registers the background visit tasks before anything else loads.
+import './src/services/visitGeofence';
 import { registerRootComponent } from 'expo';
 
 import App from './App';

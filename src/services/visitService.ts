@@ -1,32 +1,380 @@
-// Contract 1 (MEMORY_MAP_WRAPPED_PLAN.md, Two-developer slices).
-// Slice A implements these; slice B (map FAB, postMemory) calls only these.
-// Change the signatures only by agreement between both slices.
+// Visits (MEMORY_MAP_WRAPPED_PLAN.md, steps 5-6, settled questions a-c).
+// Contract 1 with slice B: visitsTonight, checkInOptions, checkIn,
+// flushVisitQueue and isVisitVerified (src/utils/visits.ts). Change the
+// signatures only by agreement between both slices.
+import { Alert, Linking, Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Location from 'expo-location';
+import { Timestamp, doc, getDoc, setDoc } from 'firebase/firestore';
+import { auth, db } from '../firebase/config';
+import { nightKeyOf } from '../deck/time';
+import { featuresOf } from '../deck/features';
+import { fetchReachVenues, loadReach } from './venueService';
+import { scheduleMorningAfter } from './pushService';
+import {
+  FENCE_RADIUS_M,
+  VISIT_MAX_AGE_MS,
+  VISIT_RADIUS_M,
+  metersBetween,
+  ringRadiusFor,
+  venuesWithin,
+  type DwellCandidate,
+  type Point,
+  type VisitVenue,
+} from '../utils/visits';
 
 export type VisitSource = 'dwell' | 'checkin';
 
 export interface VisitTonight {
   id: string; // `${uid}_${venueKey}_${nightKey}`
   venueKey: string;
+  venueName: string;
   source: VisitSource;
   arrivedAt: number; // ms since epoch
 }
 
-function notImplemented(name: string): never {
-  throw new Error(`${name} is not implemented yet (slice A)`);
+// ── Device storage ─────────────────────────────────────────────────────────
+
+const FENCES_KEY = 'barhop.visitFences.v1';
+const STATE_KEY = 'barhop.visitState.v1';
+const QUEUE_KEY = 'barhop.visitQueue.v1';
+const HIDDEN_KEY = 'barhop.recapHidden.v1';
+const SQUAD_KEY = 'barhop.activeSquadId'; // written by SquadContext
+export const VISIT_STORAGE_KEYS = [FENCES_KEY, STATE_KEY, QUEUE_KEY, HIDDEN_KEY];
+
+export const VISIT_FENCE_TASK = 'barhop-visit-fences';
+export const VISIT_FIX_TASK = 'barhop-visit-fixes';
+const MAX_FENCE_VENUES = 600;
+const MAX_VENUE_FENCES = 19; // + 1 ring = 20, the iOS limit
+const WRITE_TIMEOUT_MS = 8000;
+
+interface FenceCache {
+  at: number;
+  centre: Point;
+  venues: VisitVenue[];
 }
 
-// Tonight's visits from the device record and the unsent queue, so it works offline.
-export async function visitsTonight(): Promise<VisitTonight[]> {
-  return notImplemented('visitsTonight');
+export interface VisitState {
+  ring: { centre: Point; radiusM: number } | null;
+  candidate: DwellCandidate | null;
+  lastNearAt: number;
+  recorded: VisitTonight[]; // last 7 days, so the FAB works offline
 }
 
-// Records a GPS-checked visit at a venue within 50 m (shows a picker if several).
-export async function checkIn(): Promise<void> {
-  return notImplemented('checkIn');
+interface QueuedVisit {
+  id: string;
+  ownerId: string;
+  venueKey: string;
+  venueName: string;
+  nightKey: string;
+  arrivedAt: number;
+  verifiedAt: number;
+  source: VisitSource;
+  squadId: string | null;
 }
 
-// Writes queued visits to Firestore. postMemory awaits it, because the
-// memories create rule needs the visit doc to exist.
+const EMPTY_STATE: VisitState = { ring: null, candidate: null, lastNearAt: 0, recorded: [] };
+
+async function readJson<T>(key: string, fallback: T): Promise<T> {
+  try {
+    const raw = await AsyncStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+const writeJson = (key: string, value: unknown) => AsyncStorage.setItem(key, JSON.stringify(value));
+
+// Every read-modify-write of the barhop.visit* keys runs through this chain,
+// so the two background tasks, recordVisit and the flush never interleave.
+let chain: Promise<unknown> = Promise.resolve();
+export function locked<T>(fn: () => Promise<T>): Promise<T> {
+  const run = chain.then(fn, fn);
+  chain = run.catch(() => undefined);
+  return run;
+}
+
+export const readFences = () => readJson<FenceCache | null>(FENCES_KEY, null);
+export const readVisitState = () => readJson<VisitState>(STATE_KEY, EMPTY_STATE);
+export const writeVisitState = (state: VisitState) => writeJson(STATE_KEY, state);
+
+export async function readHidden(): Promise<{ venues: string[]; nights: string[] }> {
+  const h = await readJson<{ venues?: string[]; nights?: string[] }>(HIDDEN_KEY, {});
+  return { venues: h.venues ?? [], nights: h.nights ?? [] };
+}
+
+// Mirrors users/{uid}.recapHidden onto the device, for the background tasks.
+export function saveHiddenLocally(hidden: { venues?: string[]; nights?: string[] } | undefined): Promise<void> {
+  return writeJson(HIDDEN_KEY, hidden ?? {});
+}
+
+// ── Recording ──────────────────────────────────────────────────────────────
+
+function withTimeout<T>(p: Promise<T>): Promise<T> {
+  return Promise.race([p, new Promise<T>((_, reject) => setTimeout(() => reject(new Error('timeout')), WRITE_TIMEOUT_MS))]);
+}
+
+export const visitIdFor = (uid: string, venueKey: string, nightKey: string) => `${uid}_${venueKey}_${nightKey}`;
+
+/**
+ * Queues a visit on the device first, then tries to write it, then schedules
+ * the morning-after recap. A visit already recorded for that venue and night
+ * is ignored (ids are deterministic).
+ */
+export async function recordVisit(input: {
+  venue: Pick<VisitVenue, 'venueKey' | 'name'>;
+  source: VisitSource;
+  arrivedAt: number;
+  verifiedAt: number;
+}): Promise<void> {
+  await auth.authStateReady();
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  const nightKey = nightKeyOf(input.arrivedAt);
+  const id = visitIdFor(uid, input.venue.venueKey, nightKey);
+  const squadId = await AsyncStorage.getItem(SQUAD_KEY);
+
+  const added = await locked(async () => {
+    const [state, queue] = await Promise.all([readVisitState(), readJson<QueuedVisit[]>(QUEUE_KEY, [])]);
+    if (state.recorded.some((v) => v.id === id)) return false;
+    queue.push({
+      id, ownerId: uid, venueKey: input.venue.venueKey, venueName: input.venue.name, nightKey,
+      arrivedAt: input.arrivedAt, verifiedAt: input.verifiedAt, source: input.source, squadId,
+    });
+    const cutoff = Date.now() - VISIT_MAX_AGE_MS;
+    state.recorded = [
+      ...state.recorded.filter((v) => v.arrivedAt > cutoff),
+      { id, venueKey: input.venue.venueKey, venueName: input.venue.name, source: input.source, arrivedAt: input.arrivedAt },
+    ];
+    await Promise.all([writeJson(QUEUE_KEY, queue), writeVisitState(state)]);
+    return true;
+  });
+  if (!added) return;
+
+  await flushVisitQueue();
+  const hidden = await readHidden();
+  if (hidden.nights.includes(nightKey)) return;
+  const names = (await readVisitState()).recorded
+    .filter((v) => nightKeyOf(v.arrivedAt) === nightKey && !hidden.venues.includes(v.venueKey))
+    .map((v) => v.venueName);
+  if (names.length) await scheduleMorningAfter(nightKey, names);
+}
+
+/**
+ * Writes queued visits to Firestore. postMemory awaits it, because the
+ * memories create rule needs the visit doc to exist. Never throws.
+ */
 export async function flushVisitQueue(): Promise<void> {
-  return notImplemented('flushVisitQueue');
+  await auth.authStateReady();
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  const queue = await locked(() => readJson<QueuedVisit[]>(QUEUE_KEY, []));
+  const cutoff = Date.now() - VISIT_MAX_AGE_MS;
+  const done = new Set<string>();
+
+  for (const v of queue) {
+    if (v.ownerId !== uid) continue; // another account's entry waits for that account
+    if (v.verifiedAt < cutoff) {
+      console.warn('[visitService] dropping a visit older than the rules allow:', v.id);
+      done.add(v.id);
+      continue;
+    }
+    const ref = doc(db, 'visits', v.id);
+    try {
+      await withTimeout(setDoc(ref, {
+        ownerId: v.ownerId,
+        venueKey: v.venueKey,
+        venueName: v.venueName,
+        nightKey: v.nightKey,
+        arrivedAt: Timestamp.fromMillis(v.arrivedAt),
+        verifiedAt: Timestamp.fromMillis(v.verifiedAt),
+        source: v.source,
+        squadId: v.squadId,
+      }));
+      done.add(v.id);
+    } catch (error) {
+      // Visits are immutable, so a retry of a doc that already landed is denied.
+      if ((error as { code?: string }).code === 'permission-denied') {
+        const exists = await withTimeout(getDoc(ref)).then((s) => s.exists()).catch(() => false);
+        if (exists) done.add(v.id);
+      }
+    }
+  }
+  if (done.size === 0) return;
+  // Re-read before removing, so a visit appended during the network wait survives.
+  await locked(async () => {
+    const latest = await readJson<QueuedVisit[]>(QUEUE_KEY, []);
+    await writeJson(QUEUE_KEY, latest.filter((v) => !done.has(v.id)));
+  });
+}
+
+/** Tonight's visits from the device record, so it works offline. */
+export async function visitsTonight(): Promise<VisitTonight[]> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return [];
+  const tonight = nightKeyOf(Date.now());
+  const { recorded } = await readVisitState();
+  return recorded.filter((v) => v.id.startsWith(`${uid}_`) && nightKeyOf(v.arrivedAt) === tonight);
+}
+
+// ── Check in ───────────────────────────────────────────────────────────────
+
+export class CheckInError extends Error {}
+
+function openSettingsAlert(message: string): void {
+  Alert.alert('Location needed', message, [
+    { text: 'Not now', style: 'cancel' },
+    { text: 'Open Settings', onPress: () => Linking.openSettings() },
+  ]);
+}
+
+// Precise foreground permission; Android 12+ can grant only approximate.
+export async function ensurePreciseLocation(): Promise<boolean> {
+  const isPrecise = (p: Location.LocationPermissionResponse) =>
+    p.granted && (Platform.OS !== 'android' || p.android?.accuracy === 'fine');
+  let perm = await Location.getForegroundPermissionsAsync();
+  if (isPrecise(perm)) return true;
+  if (perm.canAskAgain) perm = await Location.requestForegroundPermissionsAsync();
+  if (isPrecise(perm)) return true;
+  openSettingsAlert('BarHop needs your precise location to check you in. Turn on precise location for BarHop in Settings.');
+  return false;
+}
+
+/**
+ * Every listed venue within 50 m of a fresh precise fix, nearest first,
+ * hidden and sensitive ones included (Check in is always the user's choice).
+ * Throws CheckInError with a user-facing message.
+ */
+export async function checkInOptions(): Promise<VisitVenue[]> {
+  if (!(await ensurePreciseLocation())) throw new CheckInError('Location permission is off.');
+  const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+  if (pos.coords.accuracy == null || pos.coords.accuracy > VISIT_RADIUS_M) {
+    throw new CheckInError("Can't get a precise fix here. Turn on Wi-Fi and try again.");
+  }
+  const fix = { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
+  let cache = await readFences();
+  if (!cache || metersBetween(cache.centre, fix) > 2000) {
+    await refreshFenceCandidates(fix);
+    cache = await readFences();
+  }
+  const options = venuesWithin(fix, cache?.venues ?? [], VISIT_RADIUS_M);
+  if (options.length === 0) throw new CheckInError("You're not within 50 m of a listed venue.");
+  return options;
+}
+
+/** Records a check-in at a venue the user picked from checkInOptions(). */
+export function checkIn(venue: VisitVenue): Promise<void> {
+  const now = Date.now();
+  return recordVisit({ venue, source: 'checkin', arrivedAt: now, verifiedAt: now });
+}
+
+// ── Fences ─────────────────────────────────────────────────────────────────
+
+/**
+ * Reloads the venues around a fix into the device cache (at most 600), marks
+ * hidden and sensitive ones auto: false, then re-registers the fences.
+ */
+export async function refreshFenceCandidates(fix: Point): Promise<void> {
+  const now = Date.now();
+  const reach = await loadReach({
+    mode: 'solo',
+    now,
+    fix: { ...fix, at: now },
+    storedLocation: null,
+    permission: true,
+    isPro: false,
+    proAreaIds: [],
+    squadDistrictIds: [],
+  });
+  const hidden = await readHidden();
+  const venues: VisitVenue[] = (await fetchReachVenues(reach))
+    .filter((v) => typeof v.latitude === 'number' && typeof v.longitude === 'number')
+    .map((v) => {
+      const venueKey = v.placeId || v.id;
+      const sensitive = featuresOf(v).sensitive;
+      return {
+        venueKey, name: v.name, latitude: v.latitude as number, longitude: v.longitude as number,
+        sensitive, auto: !sensitive && !hidden.venues.includes(venueKey),
+      };
+    })
+    .sort((a, b) => metersBetween(fix, a) - metersBetween(fix, b))
+    .slice(0, MAX_FENCE_VENUES);
+  await locked(() => writeJson(FENCES_KEY, { at: now, centre: fix, venues } satisfies FenceCache));
+  await registerFences(fix);
+}
+
+/** Re-applies the hidden list to the cached venues (after a Hide), then re-registers. */
+export async function applyHiddenToFences(): Promise<void> {
+  const hidden = await readHidden();
+  const cache = await readFences();
+  if (!cache) return;
+  await locked(() => writeJson(FENCES_KEY, {
+    ...cache,
+    venues: cache.venues.map((v) => ({ ...v, auto: !v.sensitive && !hidden.venues.includes(v.venueKey) })),
+  }));
+  const state = await readVisitState();
+  await registerFences(state.ring?.centre ?? cache.centre);
+}
+
+/**
+ * Fences on the 19 nearest auto venues (Enter only) plus one ring (Exit only)
+ * that reaches the farthest of them. A second call replaces the set. Returns
+ * false when background permission is missing.
+ */
+export async function registerFences(centre: Point): Promise<boolean> {
+  const cache = await readFences();
+  const fenced = (cache?.venues ?? [])
+    .filter((v) => v.auto)
+    .sort((a, b) => metersBetween(centre, a) - metersBetween(centre, b))
+    .slice(0, MAX_VENUE_FENCES);
+  if (fenced.length === 0) return false;
+  const radiusM = ringRadiusFor(centre, fenced);
+  try {
+    await Location.startGeofencingAsync(VISIT_FENCE_TASK, [
+      ...fenced.map((v) => ({
+        identifier: `v:${v.venueKey}`, latitude: v.latitude, longitude: v.longitude,
+        radius: FENCE_RADIUS_M, notifyOnEnter: true, notifyOnExit: false,
+      })),
+      { identifier: 'ring', ...centre, radius: radiusM, notifyOnEnter: false, notifyOnExit: true },
+    ]);
+  } catch (error) {
+    console.warn('[visitService] fences not registered:', error);
+    return false;
+  }
+  await locked(async () => {
+    const state = await readVisitState();
+    await writeVisitState({ ...state, ring: { centre, radiusM } });
+  });
+  return true;
+}
+
+/** True when automatic nights can run: precise + background permission. */
+export async function automaticNightsOn(): Promise<boolean> {
+  try {
+    const [fg, bg] = await Promise.all([Location.getForegroundPermissionsAsync(), Location.getBackgroundPermissionsAsync()]);
+    return fg.granted && bg.granted && (Platform.OS !== 'android' || fg.android?.accuracy === 'fine');
+  } catch {
+    return false; // the fallback build has no background permission in its manifest
+  }
+}
+
+/** Launch and every foreground: flush, refresh the venue list when stale, re-register. */
+export async function onAppActive(): Promise<void> {
+  await flushVisitQueue();
+  if (!(await automaticNightsOn())) return;
+  const last = await Location.getLastKnownPositionAsync({ maxAge: 30 * 60 * 1000 }).catch(() => null);
+  const cache = await readFences();
+  const fix = last ? { latitude: last.coords.latitude, longitude: last.coords.longitude } : cache?.centre;
+  if (!fix) return;
+  const stale = !cache || Date.now() - cache.at > 24 * 60 * 60 * 1000 || metersBetween(cache.centre, fix) > 2000;
+  // No hasStartedGeofencingAsync guard: it stays true after Play services drops the fences.
+  if (stale) await refreshFenceCandidates(fix).catch((e) => console.warn('[visitService] venue refresh failed:', e));
+  else await registerFences(fix);
+}
+
+/** Sign-out: stop tracking and forget this account's visit data on the device. */
+export async function clearVisitDataOnDevice(): Promise<void> {
+  const TaskManager = await import('expo-task-manager');
+  await TaskManager.unregisterAllTasksAsync().catch(() => undefined);
+  await locked(() => AsyncStorage.multiRemove(VISIT_STORAGE_KEYS));
 }

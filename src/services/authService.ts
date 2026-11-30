@@ -9,6 +9,9 @@ import {
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../firebase/config';
 import { tasteStore } from './tasteStore';
+import { clearVisitDataOnDevice } from './visitService';
+import { cancelMorningAfter } from './pushService';
+import { updateProfile } from './profileService';
 
 export async function registerWithEmail(email: string, password: string): Promise<User> {
   const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
@@ -32,6 +35,10 @@ export async function signInWithGoogleIdToken(idToken: string): Promise<User> {
 export async function signOutUser(): Promise<void> {
   // Pending taste changes go up while the user can still write them (at most 2 s).
   await Promise.race([tasteStore.flush(), new Promise<void>((r) => setTimeout(r, 2000))]);
+  // The next account on this phone must inherit no tracking, visits or pushes.
+  const uid = auth.currentUser?.uid;
+  await Promise.all([clearVisitDataOnDevice(), cancelMorningAfter()]);
+  if (uid) await updateProfile(uid, { expoPushToken: null }).catch(() => undefined);
   return signOut(auth);
 }
 

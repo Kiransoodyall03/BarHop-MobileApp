@@ -41,7 +41,7 @@ export default function DeckBanner({ banner, onUseLocation, onPickAreas }: DeckB
         <Ionicons
           name={banner.kind === 'location-off' ? 'location-outline' : 'navigate-outline'}
           size={16}
-          color={colors.primary}
+          color={colors.primaryText}
         />
         <Text style={styles.text}>{bannerText(banner)}</Text>
       </View>
@@ -90,6 +90,6 @@ const createStyles = (colors: ThemeColors) =>
       paddingHorizontal: 12,
       paddingVertical: 6,
     },
-    actionText: { color: colors.primary, fontSize: 13, fontWeight: '700' },
+    actionText: { color: colors.primaryText, fontSize: 13, fontWeight: '700' },
     dim: { opacity: 0.7 },
   });

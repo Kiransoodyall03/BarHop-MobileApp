@@ -7,5 +7,5 @@
     "rootDir": "../..",
     "outDir": "../../.deck-sim"
   },
-  "include": ["../../src/deck/**/*.ts", "../../src/ads/injectAds.ts", "./**/*.ts"]
+  "include": ["../../src/deck/**/*.ts", "../../src/ads/injectAds.ts", "../../src/utils/visits.ts", "../../src/utils/wrappedPhotos.ts", "./**/*.ts"]
 }

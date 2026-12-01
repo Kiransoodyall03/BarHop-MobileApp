@@ -130,7 +130,7 @@ export default function ChatTray({ canAllStickers, canGifs, onSticker, onGif, on
             autoCorrect={false}
           />
           {loading && gifs.length === 0 ? (
-            <ActivityIndicator style={styles.status} color={colors.primary} />
+            <ActivityIndicator style={styles.status} color={colors.primaryText} />
           ) : gifError ? (
             <Text style={styles.status}>Couldn't load GIFs.</Text>
           ) : (

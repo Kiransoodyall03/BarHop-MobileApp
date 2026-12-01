@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * check-contrast.js — WCAG 2.x contrast check for the "Sodium Light" palette.
+ * check-contrast.js — WCAG 2.x contrast check for the BarHop brand palette.
  *
  * Pure Node, no dependencies. The tables below are the source of truth for
  * this check; the script also parses the app's own copies (the tokens and the
@@ -38,7 +38,7 @@ const over = (top, bottom) => {
 // stack(a, b, c) = a over (b over c)
 const stack = (...layers) => layers.reduceRight((acc, top) => over(top, acc));
 const withAlpha = (h, a) => `rgba(${hex(h).join(', ')}, ${a})`;
-const INK = '#0F0D0A'; // colors.ts INK, behind inkScrim()
+const INK = '#000000'; // colors.ts INK, behind inkScrim()
 const inkScrim = (a) => withAlpha(INK, a);
 const luminance = (c) => {
   const [r, g, b] = parse(c).rgb.map((v) => {
@@ -53,30 +53,30 @@ const ratio = (a, b) => {
 };
 
 const dark = {
-  background: '#14110D', surface: '#1E1914', surfaceLight: '#29221B',
-  border: '#3A3127', borderStrong: '#564939',
-  primary: '#F2A93B', primaryHover: '#F7BC5E', onPrimary: '#1A1206',
-  accent: '#86AEFF', onAccent: '#0B1430',
-  text: '#F4EEE4', textMuted: '#BBB09F', textFaint: '#958A7A',
-  like: '#5EC8E5', nope: '#FF6B86', danger: '#FF7A66',
-  tabBarBg: 'rgba(15, 13, 10, 0.94)', actionButtonBg: 'rgba(36, 30, 23, 0.92)',
-  chipActiveBg: 'rgba(242, 169, 59, 0.18)',
-  authGradient: ['#14110D', '#24190C', '#30210C'],
-  buttonGradient: ['#F2A93B', '#F2A93B'],
+  background: '#000000', surface: '#262626', surfaceLight: '#262626',
+  border: '#3D3D3D', borderStrong: '#555555',
+  primary: '#EF1746', primaryText: '#FF5191', primaryHover: '#FF4388', onPrimary: '#000000',
+  accent: '#3697BC', onAccent: '#000000',
+  text: '#FFFFFF', textMuted: '#B5B5B5', textFaint: '#A3A3A3',
+  like: '#2EB73E', nope: '#FF4388', danger: '#F37110',
+  tabBarBg: 'rgba(0, 0, 0, 0.94)', actionButtonBg: 'rgba(38, 38, 38, 0.92)',
+  chipActiveBg: 'rgba(239, 23, 70, 0.14)',
+  authGradient: ['#000000', '#12050A', '#1C0810'],
+  buttonGradient: ['#EF1746', '#EF1746'],
 };
 const light = {
-  background: '#FAF6EF', surface: '#FFFFFF', surfaceLight: '#F1EADF',
-  border: '#E3D9CA', borderStrong: '#C4B6A0',
-  primary: '#9C5A00', primaryHover: '#7F4900', onPrimary: '#FFFFFF',
-  accent: '#2A52C4', onAccent: '#FFFFFF',
-  text: '#1C1712', textMuted: '#5C5246', textFaint: '#6F6457',
-  like: '#0A6F8C', nope: '#B81E48', danger: '#B42318',
-  tabBarBg: 'rgba(255, 255, 255, 0.94)', actionButtonBg: 'rgba(255, 255, 255, 0.92)',
-  chipActiveBg: 'rgba(156, 90, 0, 0.08)',
-  authGradient: ['#FAF6EF', '#F8F0E2', '#F7EAD5'],
-  buttonGradient: ['#9C5A00', '#9C5A00'],
+  background: '#FCFCFC', surface: '#FFFFFF', surfaceLight: '#FCFCFC',
+  border: '#D9D9D9', borderStrong: '#B5B5B5',
+  primary: '#EF1746', primaryText: '#DB1540', primaryHover: '#E51643', onPrimary: '#000000',
+  accent: '#3564BC', onAccent: '#FFFFFF',
+  text: '#262626', textMuted: '#4A4A4A', textFaint: '#616161',
+  like: '#177B32', nope: '#C4324C', danger: '#AD510B',
+  tabBarBg: 'rgba(255, 255, 255, 0.97)', actionButtonBg: 'rgba(255, 255, 255, 0.92)',
+  chipActiveBg: 'rgba(239, 23, 70, 0.05)',
+  authGradient: ['#FCFCFC', '#FEF9FA', '#FEF5F7'],
+  buttonGradient: ['#EF1746', '#EF1746'],
 };
-const AVATAR_COLORS = ['#9C5A00', '#2A52C4', '#0A6F8C', '#A3361B', '#6D4BB0', '#4F6B1E'];
+const AVATAR_COLORS = ['#E51643', '#3564BC', '#198636', '#BC580C', '#D63753', '#4A4A4A'];
 const TEXT = 4.5; // body text
 const UI = 3; // large text (>=24px, or >=18.66px bold), icons, control states
 
@@ -87,19 +87,19 @@ function pairs(T) {
   const chip = (s) => stack(T.chipActiveBg, T[s]);
   // 1. Solid tokens.
   for (const s of solids) {
-    for (const t of ['text', 'textMuted', 'textFaint', 'primary', 'accent', 'like', 'nope', 'danger']) {
+    for (const t of ['text', 'textMuted', 'textFaint', 'primaryText', 'accent', 'like', 'nope', 'danger']) {
       add(`${t} on ${s}`, T[t], T[s]);
     }
   }
   T.buttonGradient.forEach((g, i) => add(`onPrimary on buttonGradient[${i}]`, T.onPrimary, g));
-  add('onPrimary on primary', T.onPrimary, T.primary);
+  add('onPrimary on primary (button labels on the exact brand fill)', T.onPrimary, T.primary);
   add('onAccent on accent', T.onAccent, T.accent);
   // 2. chipActiveBg is a TINT: composite it over what it actually sits on.
   for (const s of solids) add(`text on chip>${s}`, T.text, chip(s));
   add('textMuted on chip>background (SquadSwitcher active row)', T.textMuted, chip('background'));
-  add('primary on chip>background (VenueFilters host banner)', T.primary, chip('background'));
-  add('primary on chip>surface (Squad / SquadLobbyDemo host badge)', T.primary, chip('surface'));
-  add('primary on surface (SquadSwitcher host badge, bg -> surface)', T.primary, T.surface);
+  add('primaryText on chip>background (VenueFilters host banner)', T.primaryText, chip('background'));
+  add('primaryText on chip>surface (Squad / SquadLobbyDemo host badge)', T.primaryText, chip('surface'));
+  add('primaryText on surface (SquadSwitcher host badge, bg -> surface)', T.primaryText, T.surface);
   add('accent on chip>background (Profile Pro tier badge)', T.accent, chip('background'));
   T.authGradient.forEach((g, i) =>
     add(`text on chip>authGradient[${i}] (Paywall active toggle)`, T.text, stack(T.chipActiveBg, g))
@@ -108,7 +108,7 @@ function pairs(T) {
   add('textFaint knob on surfaceLight (switch off)', T.textFaint, T.surfaceLight, UI);
   // 3. Translucent bars: over the page AND worst-case black/white content.
   for (const [n, under] of [['background', T.background], ['black', '#000000'], ['white', '#FFFFFF']]) {
-    for (const t of ['text', 'textFaint', 'primary']) {
+    for (const t of ['text', 'textFaint', 'primaryText']) {
       add(`${t} on tabBarBg>${n}`, T[t], stack(T.tabBarBg, under));
     }
     for (const t of ['like', 'nope', 'accent']) {
@@ -117,7 +117,7 @@ function pairs(T) {
   }
   // 4. Auth + Paywall text on gradient stops (stops are the extremes).
   T.authGradient.forEach((g, i) => {
-    for (const t of ['text', 'textMuted', 'textFaint', 'primary', 'danger']) {
+    for (const t of ['text', 'textMuted', 'textFaint', 'primaryText', 'danger']) {
       add(`${t} on authGradient[${i}]`, T[t], g);
     }
   });
@@ -127,13 +127,13 @@ function pairs(T) {
   add('danger on danger@0.10>background (AboutYou underage)', T.danger, stack(withAlpha(T.danger, 0.1), T.background));
   add('textMuted on danger@0.10>background', T.textMuted, stack(withAlpha(T.danger, 0.1), T.background));
   // 6. Always-dark chrome (identical in both themes).
-  add('MatchModal title (dark.primary) on inkScrim(0.88)>background', dark.primary, stack(inkScrim(0.88), T.background), UI);
+  add('MatchModal title (dark.primaryText) on inkScrim(0.88)>background', dark.primaryText, stack(inkScrim(0.88), T.background), UI);
   add('white on inkScrim(0.72)>white photo (Vibe / Sponsored)', '#FFFFFF', stack(inkScrim(0.72), '#FFFFFF'));
   // Reason chip (VenueCard): white 12pt bold text and a 12px dark.primary icon
   // on inkScrim(0.72). Worst cases: a white photo, and a card with no photo.
   for (const [n, under] of [['white photo', '#FFFFFF'], ['surfaceLight (card with no photo)', T.surfaceLight]]) {
     add(`reason chip text (white) on inkScrim(0.72)>${n}`, '#FFFFFF', stack(inkScrim(0.72), under));
-    add(`reason chip icon (dark.primary) on inkScrim(0.72)>${n}`, dark.primary, stack(inkScrim(0.72), under), UI);
+    add(`reason chip icon (dark.primaryText) on inkScrim(0.72)>${n}`, dark.primaryText, stack(inkScrim(0.72), under), UI);
   }
   // LIKE / NOPE stamps (SwipeDeck): dark.like / dark.nope on their own
   // inkScrim(0.8) backing; 34px bold, so large text. Worst cases: a white
@@ -218,6 +218,21 @@ for (const [scope, T] of [['dark', dark], ['light', light]]) {
   for (const p of pairs(T)) report(scope, p.label, p.fg, p.bg, p.min);
 }
 for (const c of AVATAR_COLORS) report('avatar', 'white initials', '#FFFFFF', c, TEXT);
+
+// Share-card colourways, read straight from ShareCard.tsx: headline and sub text
+// on the slide, and the venue-tile initial (bg on ink, the same pair swapped).
+try {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'ShareCard.tsx'), 'utf8');
+  const ways = [...src.matchAll(/cw\('(#[0-9A-Fa-f]{6})', '(#[0-9A-Fa-f]{6})', '(#[0-9A-Fa-f]{6})'/g)];
+  if (ways.length === 0) throw new Error('no cw(...) colourways found');
+  for (const [, bg, ink, muted] of ways) {
+    report('card', 'slide text', ink, bg, TEXT);
+    report('card', 'slide sub text', muted, bg, TEXT);
+  }
+} catch (error) {
+  failures += 1;
+  console.log(`DRIFT  could not read CARD_THEMES in ShareCard.tsx: ${error.message}`);
+}
 
 console.log(failures ? `\n${failures} problem(s) found.` : '\nAll pairs pass.');
 process.exitCode = failures ? 1 : 0;

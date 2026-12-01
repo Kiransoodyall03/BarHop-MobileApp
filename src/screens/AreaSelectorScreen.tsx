@@ -202,7 +202,7 @@ export default function AreaSelectorScreen({ navigation }: Props) {
 
       {districts === null && (
         <View style={styles.loading}>
-          <ActivityIndicator color={colors.primary} />
+          <ActivityIndicator color={colors.primaryText} />
         </View>
       )}
 
@@ -306,7 +306,7 @@ const createStyles = (colors: ThemeColors) =>
     headerButton: { minWidth: 54, paddingVertical: 4 },
     headerTitle: { color: colors.text, fontSize: 16, fontWeight: '800' },
     clearText: {
-      color: colors.primary,
+      color: colors.primaryText,
       fontSize: 14,
       fontWeight: '700',
       textAlign: 'right',

@@ -326,5 +326,5 @@ const createStyles = (colors: ThemeColors) =>
     googleButtonTextDark: { color: colors.text },
     switchMode: { marginTop: 26, alignItems: 'center' },
     switchModeText: { color: colors.textMuted, fontSize: 15 },
-    switchModeAccent: { color: colors.primary, fontWeight: '700' },
+    switchModeAccent: { color: colors.primaryText, fontWeight: '700' },
   });

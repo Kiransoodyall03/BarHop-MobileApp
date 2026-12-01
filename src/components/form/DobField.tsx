@@ -98,5 +98,5 @@ const createStyles = (colors: ThemeColors) =>
     calendarIcon: { fontSize: 16 },
     error: { color: colors.danger, fontSize: 13, marginTop: 6 },
     doneButton: { alignSelf: 'flex-end', paddingVertical: 10, paddingHorizontal: 6 },
-    doneButtonText: { color: colors.primary, fontSize: 16, fontWeight: '700' },
+    doneButtonText: { color: colors.primaryText, fontSize: 16, fontWeight: '700' },
   });

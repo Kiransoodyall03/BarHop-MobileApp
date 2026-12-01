@@ -60,7 +60,7 @@ export default function AppNavigator() {
       ...base.colors,
       background: colors.background,
       card: colors.surface,
-      primary: colors.primary,
+      primary: colors.primaryText, // react-navigation tints text and icons with it
       text: colors.text,
       border: colors.border,
     },
@@ -71,7 +71,7 @@ export default function AppNavigator() {
   if (initializing || (user && profileLoading)) {
     return (
       <View style={styles.splash}>
-        <ActivityIndicator size="large" color={colors.primary} />
+        <ActivityIndicator size="large" color={colors.primaryText} />
       </View>
     );
   }

@@ -71,7 +71,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     title: {
       // The scrim is dark in both themes, so the title uses the dark palette's amber.
-      color: darkColors.primary,
+      color: darkColors.primaryText,
       fontSize: 40,
       fontWeight: '900',
       letterSpacing: 1,

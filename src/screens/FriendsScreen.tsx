@@ -163,7 +163,7 @@ export default function FriendsScreen({ navigation }: Props) {
 
         {loading ? (
           <View style={styles.empty}>
-            <ActivityIndicator color={colors.primary} />
+            <ActivityIndicator color={colors.primaryText} />
           </View>
         ) : (
           <>
@@ -185,7 +185,7 @@ export default function FriendsScreen({ navigation }: Props) {
                         {name}
                       </Text>
                       {busyId === friendship.id ? (
-                        <ActivityIndicator size="small" color={colors.primary} />
+                        <ActivityIndicator size="small" color={colors.primaryText} />
                       ) : (
                         <>
                           <Pressable

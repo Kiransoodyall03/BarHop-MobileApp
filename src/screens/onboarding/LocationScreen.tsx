@@ -14,7 +14,7 @@ type Props = NativeStackScreenProps<OnboardingStackParamList, 'LocationPermissio
 const BENEFITS = [
   { icon: '📍', text: 'See bars and clubs near you first' },
   { icon: '🔥', text: 'Catch what’s buzzing in your area tonight' },
-  { icon: '🕐', text: 'Only while you’re using the app — never in the background' },
+  { icon: '🕐', text: 'Only while you’re using the app, unless you turn on automatic nights for Wrapped later' },
 ];
 
 export default function LocationScreen(_props: Props) {

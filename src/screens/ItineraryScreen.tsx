@@ -322,7 +322,7 @@ export default function ItineraryScreen() {
 
         {planLoading ? (
           <View style={styles.listEmpty}>
-            <ActivityIndicator color={colors.primary} />
+            <ActivityIndicator color={colors.primaryText} />
           </View>
         ) : stops.length === 0 ? (
           <View style={styles.listEmpty}>
@@ -490,7 +490,7 @@ function AddStopModal({
 
           {!candidates ? (
             <View style={styles.pickerEmpty}>
-              <ActivityIndicator color={colors.primary} />
+              <ActivityIndicator color={colors.primaryText} />
             </View>
           ) : candidates.length === 0 ? (
             <View style={styles.pickerEmpty}>
@@ -671,7 +671,7 @@ const createStyles = (colors: ThemeColors) =>
       paddingHorizontal: 12,
       paddingVertical: 5,
     },
-    transitButtonText: { color: colors.primary, fontSize: 12, fontWeight: '700' },
+    transitButtonText: { color: colors.primaryText, fontSize: 12, fontWeight: '700' },
 
     pickerBackdrop: {
       flex: 1,

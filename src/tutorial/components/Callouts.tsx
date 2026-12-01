@@ -163,7 +163,7 @@ function CalloutArrow({ callout, index, active }: CalloutArrowProps) {
     };
   });
 
-  const ink = tone === 'primary' ? colors.primary : colors.accent;
+  const ink = tone === 'primary' ? colors.primaryText : colors.accent;
   const onInk = tone === 'primary' ? colors.onPrimary : colors.onAccent;
   const dash = [geometry.length, geometry.length];
 

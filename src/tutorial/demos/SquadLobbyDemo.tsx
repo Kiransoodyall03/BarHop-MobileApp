@@ -107,7 +107,7 @@ const createStyles = (colors: ThemeColors) =>
       left: 0,
       right: 0,
       textAlign: 'center',
-      color: colors.primary,
+      color: colors.primaryText,
       fontSize: 8,
       fontWeight: '700',
       letterSpacing: 1.5,
@@ -168,7 +168,7 @@ const createStyles = (colors: ThemeColors) =>
       paddingVertical: 1.5,
     },
     hostBadgeText: {
-      color: colors.primary,
+      color: colors.primaryText,
       fontSize: 6.5,
       fontWeight: '800',
       letterSpacing: 0.8,

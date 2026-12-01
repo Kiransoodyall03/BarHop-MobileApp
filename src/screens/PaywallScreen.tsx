@@ -52,6 +52,7 @@ const PRO_FEATURES: string[] = [
   `${pro.maxItineraryStops} itinerary stops (up from ${free.maxItineraryStops})`,
   'Rewind accidental swipes',
   'GIFs, sticker packs & custom chat bubbles',
+  'Wrapped deep stats and card themes',
 ];
 
 const FREE_FEATURES: string[] = [
@@ -196,7 +197,7 @@ export default function PaywallScreen({ navigation }: Props) {
           <Text style={styles.planTagline}>Everything unlocked.</Text>
 
           {loading ? (
-            <ActivityIndicator color={colors.primary} style={styles.priceLoader} />
+            <ActivityIndicator color={colors.primaryText} style={styles.priceLoader} />
           ) : unavailable ? (
             <Text style={styles.unavailableText}>
               Subscriptions aren’t available on this device yet. Please try again from the
@@ -432,7 +433,7 @@ const createStyles = (colors: ThemeColors) =>
     currentChipText: { color: colors.textFaint, fontSize: 10, fontWeight: '800' },
 
     redeemLink: {
-      color: colors.primary,
+      color: colors.primaryText,
       fontSize: 14,
       fontWeight: '700',
       textAlign: 'center',

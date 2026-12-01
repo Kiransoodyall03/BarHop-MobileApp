@@ -27,6 +27,9 @@ import { isVenueMatched, type Squad, type SquadWithId } from '../types';
 // not missing data. Never fall back to mySquads[0] to be helpful — that would
 // silently drag someone back into a squad they opted out of on every restart.
 const STORAGE_KEY = 'barhop.activeSquadId';
+// When the app last saw the stored squad as valid. Background visits only tag a
+// squad confirmed recently, so one that ended while the app was closed isn't stamped on.
+export const SQUAD_CONFIRMED_KEY = 'barhop.activeSquadConfirmedAt';
 
 interface SquadContextValue {
   squadId: string | null;
@@ -83,7 +86,7 @@ export function SquadProvider({ children }: PropsWithChildren) {
   const persistSquadId = useCallback((id: string | null) => {
     setSquadId(id);
     if (id) {
-      AsyncStorage.setItem(STORAGE_KEY, id).catch(() => {});
+      AsyncStorage.multiSet([[STORAGE_KEY, id], [SQUAD_CONFIRMED_KEY, String(Date.now())]]).catch(() => {});
     } else {
       AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
     }
@@ -156,6 +159,7 @@ export function SquadProvider({ children }: PropsWithChildren) {
     if (!squadsLoaded || listenerFailed || !squadId) return;
     if (mySquads.some((s) => s.id === squadId)) {
       clearedStaleRef.current = false;
+      AsyncStorage.setItem(SQUAD_CONFIRMED_KEY, String(Date.now())).catch(() => {});
       return;
     }
     if (clearedStaleRef.current) return;

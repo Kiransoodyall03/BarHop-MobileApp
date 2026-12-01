@@ -32,5 +32,5 @@ const createStyles = (colors: ThemeColors) =>
     title: { color: colors.text, fontSize: 20, fontWeight: '700' },
     body: { color: colors.textMuted, marginTop: 8 },
     button: { marginTop: 24, padding: 12 },
-    buttonText: { color: colors.primary, fontWeight: '600' },
+    buttonText: { color: colors.primaryText, fontWeight: '600' },
   });

@@ -140,7 +140,7 @@ export default function VenueCard({
               <Ionicons
                 name={chip.icon as React.ComponentProps<typeof Ionicons>['name']}
                 size={12}
-                color={darkColors.primary}
+                color={darkColors.primaryText}
               />
               <Text style={styles.reasonChipText} numberOfLines={1}>
                 {chip.text}
@@ -160,7 +160,7 @@ export default function VenueCard({
               <Ionicons
                 name="checkmark-circle"
                 size={19}
-                color={darkColors.primary}
+                color={darkColors.primaryText}
                 style={styles.verifiedBadge}
               />
             )}

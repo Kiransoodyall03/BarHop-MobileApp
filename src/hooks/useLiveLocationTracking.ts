@@ -25,8 +25,9 @@ interface UseLiveLocationTrackingOptions {
  * Foreground-only continuous location tracking. Writes both the profile's
  * own location and (when in an active squad) that squad's denormalized
  * memberLocations entry, so squadmates can see a live pin on the map. Stops
- * tracking whenever the app backgrounds or the caller disables it — there is
- * no background location permission in this app by design.
+ * tracking whenever the app backgrounds or the caller disables it. This hook
+ * never runs in the background; only the opt-in automatic-nights tasks do
+ * (src/services/visitGeofence.ts).
  */
 export function useLiveLocationTracking({
   uid,

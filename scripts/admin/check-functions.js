@@ -111,6 +111,120 @@ const place = {
 }
 
 // ── Memory Map + Wrapped, slice A asserts (publishWrapped) ──
+{
+  Module._load = (request, ...rest) => stubs[request] ?? realLoad(request, ...rest);
+  const wr = require(path.join(fns, 'publishWrapped.js'))._pure;
+  Module._load = realLoad;
+  const at = (nightKey, hhmm) => {
+    // hh:mm SAST on the evening of nightKey; hours < 05 fall on the next calendar day.
+    const [h, m] = hhmm.split(':').map(Number);
+    return Date.parse(`${nightKey}T00:00:00Z`) - 2 * 3600e3 + ((h < 5 ? h + 24 : h) * 60 + m) * 60e3;
+  };
+  const v = (ownerId, venueKey, nightKey, hhmm, extra = {}) =>
+    ({ ownerId, venueKey, venueName: venueKey.toUpperCase(), nightKey, arrivedAt: at(nightKey, hhmm), squadId: null, ...extra });
+  const friendship = (acceptedAt) => ({
+    status: 'accepted', acceptedAt,
+    profiles: { me: { displayName: 'Me' }, fr: { displayName: 'Friend', photoURL: 'p' }, st: { displayName: 'Stranger' } },
+  });
+
+  const visits = [
+    v('me', 'bar1', '2026-11-06', '22:00'),
+    v('me', 'bar1', '2026-11-13', '23:30'),
+    v('me', 'bar2', '2026-11-20', '01:30'),
+    v('me', 'secret', '2026-11-21', '22:00'), // hidden venue
+    v('fr', 'bar1', '2026-11-06', '22:30'),
+    v('fr', 'bar1', '2026-11-13', '23:00'),
+    v('late', 'bar1', '2026-11-06', '22:15'), // the only overlap predates that friendship
+    v('old', 'bar1', '2026-11-13', '22:40'), // accepted from 1.3.0 (no acceptedAt) after this night
+    v('late', 'bar3', '2026-11-28', '22:00'),
+    v('fr', 'secret', '2026-11-21', '22:30'),
+    v('fr', 'bar2', '2026-11-27', '22:00'),
+    v('me', 'bar1', '2026-11-25', '22:00', { nightKey: '2026-11-24' }), // nightKey doesn't match arrivedAt: dropped
+  ];
+  const memories = [
+    { id: 'mine', ownerId: 'me', venueKey: 'bar1', nightKey: '2026-11-06', visibility: 'public', likeCount: 3 },
+    { id: 'mine-private', ownerId: 'me', venueKey: 'bar1', nightKey: '2026-11-13', visibility: 'private', likeCount: 50 },
+    { id: 'friends-photo', ownerId: 'fr', venueKey: 'bar1', nightKey: '2026-11-06', visibility: 'public', likeCount: 99 },
+  ];
+  const built = wr.buildWrapped({
+    period: '2026-11', annual: false, visits, memories,
+    hiddenByUid: { me: { venues: ['secret'] } },
+    friendships: {
+      fr_me: friendship(Date.parse('2026-11-01T00:00:00Z')),
+      late_me: friendship(Date.parse('2026-12-01T00:00:00Z')),
+      me_old: { status: 'accepted', updatedAt: Date.parse('2026-11-25T00:00:00Z'), profiles: { old: { displayName: 'Old client' } } },
+    },
+  });
+  const me = built.me;
+  assert.strictEqual(me.nights, 3); // hidden venue and the mismatched visit are left out
+  assert.deepStrictEqual(me.topVenues[0], { venueKey: 'bar1', name: 'BAR1', nights: 2, nightKeys: ['2026-11-06', '2026-11-13'] });
+  assert.deepStrictEqual(me.topPhoto, { memoryId: 'mine' }); // own and public, never a friend's or a private one
+  assert.deepStrictEqual(me.crew.map((c) => c.uid), ['fr']); // 'late' became a friend after the shared night; 'old' too, by updatedAt
+  assert.strictEqual(me.deep.latestArrival, '01:30'); // 01:30 counts as later than 23:30
+  // My hidden 'secret' night stays in the friend's own stats, but never makes me their crew for it.
+  assert.strictEqual(built.fr.nights, 4);
+  assert.deepStrictEqual(built.fr.crew.map((c) => c.uid), ['me']);
+  assert.ok(!('persona' in me));
+
+  // Persona order and Night Owl on the night clock.
+  assert.strictEqual(wr.personaOf({ nights: 4, topVenueNights: 2, distinctVenues: 2, visitCount: 4, lateArrivals: 0, squadNights: 0 }), 'The Regular');
+  assert.strictEqual(wr.personaOf({ nights: 6, topVenueNights: 1, distinctVenues: 6, visitCount: 6, lateArrivals: 6, squadNights: 0 }), 'The Explorer');
+  const owl = wr.buildWrapped({
+    period: '2027', annual: true,
+    visits: [v('ow', 'a', '2027-03-05', '00:30'), v('ow', 'b', '2027-03-12', '01:30'), v('ow', 'a', '2027-03-19', '21:00')],
+    memories: [], hiddenByUid: {}, friendships: {},
+  }).ow;
+  assert.strictEqual(owl.persona, 'The Night Owl');
+  assert.strictEqual(owl.percentiles, null); // fewer than 30 active users
+
+  // Percentiles: 30 users with 1..30 nights; ties share a value.
+  const values = Array.from({ length: 30 }, (_, i) => i + 1);
+  assert.strictEqual(wr.percentileRank(values, 30), 29 / 30);
+  const tied = [...values.slice(0, 28), 29, 29]; // two users tied on 29 nights
+  assert.strictEqual(wr.percentileRank(tied, 29), 28 / 30);
+
+  // A hidden NIGHT leaves my stats, my crew, and the crew of a friend whose only overlap it was.
+  const hid = wr.buildWrapped({
+    period: '2026-11', annual: false,
+    visits: [
+      v('me', 'bar1', '2026-11-06', '22:00'), v('me', 'bar1', '2026-11-13', '22:00'), v('me', 'bar2', '2026-11-20', '22:00'),
+      v('pal', 'bar2', '2026-11-20', '22:30'), v('pal', 'bar3', '2026-11-27', '22:00'), // only overlap: the night I hide
+    ],
+    memories: [], hiddenByUid: { me: { nights: ['2026-11-20'] } },
+    friendships: { me_pal: { status: 'accepted', acceptedAt: 0, profiles: { me: { displayName: 'Me' }, pal: { displayName: 'Pal' } } } },
+  });
+  assert.strictEqual(hid.me.nights, 2);
+  assert.deepStrictEqual(hid.me.nightKeys, ['2026-11-06', '2026-11-13']);
+  assert.deepStrictEqual(hid.me.topVenues.map((x) => x.venueKey), ['bar1']);
+  assert.deepStrictEqual(hid.me.crew, []);
+  assert.deepStrictEqual(hid.pal.crew, []);
+  assert.deepStrictEqual(me.topVenues[0].nightKeys, ['2026-11-06', '2026-11-13']); // lets the phone drop a night hidden later
+  assert.deepStrictEqual(me.crew[0].nightKeys, ['2026-11-06', '2026-11-13']);
+  assert.strictEqual(wr.percentileRank(values.slice(0, 29), 29), null);
+
+  // Venue info: a claimed venue's own name and image beat its stub's; no photo -> null;
+  // an unknown venue keeps the name from its visits.
+  const info = wr.venueInfoMap(
+    [{ venues: [{ placeId: 'bar1', name: 'Stub One', photoUrl: 'stub1' }, { placeId: 'bar2', name: 'Bar Two', photoUrl: 'stub2' }, { placeId: 'bar3', name: 'Bar Three' }] }],
+    [{ id: 'doc9', placeId: 'bar1', name: 'Renamed One', images: ['', 'own1'] }, { id: 'lonely', name: 'Lonely', images: ['own-lonely'] }],
+  );
+  const withInfo = wr.withVenueInfo({ me: { topVenues: [{ venueKey: 'bar1', name: 'Old' }, { venueKey: 'bar2', name: 'Old' }, { venueKey: 'bar3', name: 'Old' }, { venueKey: 'lonely', name: 'Old' }, { venueKey: 'gone', name: 'Kept' }] } }, info);
+  assert.deepStrictEqual(withInfo.me.topVenues.map((x) => x.photo), ['own1', 'stub2', null, 'own-lonely', null]);
+  assert.deepStrictEqual(withInfo.me.topVenues.map((x) => x.name), ['Renamed One', 'Bar Two', 'Bar Three', 'Lonely', 'Kept']);
+
+  // Minimum 2 nights for a Wrapped.
+  assert.deepStrictEqual(wr.buildWrapped({ period: '2026-11', annual: false, visits: [v('one', 'a', '2026-11-06', '22:00')], memories: [], hiddenByUid: {}, friendships: {} }), {});
+
+  // Which periods each run builds (10:00 SAST = 08:00 UTC).
+  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2027, 0, 1, 8)), [{ period: '2026-12', push: true, teaser: false }]);
+  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2027, 10, 9, 8)), [{ period: '2027-10', push: false, teaser: false }]);
+  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2027, 10, 8, 8)), []); // the 8th builds nothing now
+  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2026, 11, 9, 8)), [{ period: '2026-11', push: false, teaser: false }]); // no 2026 annual
+  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2027, 11, 1, 8)), [{ period: '2027-11', push: true, teaser: true }]);
+  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2027, 11, 9, 8)).map((r) => r.period), ['2027-11', '2027']);
+  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2027, 11, 10, 8)), []);
+  assert.deepStrictEqual(wr.nightRange('2027'), ['2027-01-01', '2027-12-08']);
+}
 
 // ── Memory Map + Wrapped, slice B asserts (countReports, publishLeaderboard, Didit, getItineraryRoute) ──
 

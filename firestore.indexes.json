@@ -49,6 +49,15 @@
         { "fieldPath": "pin", "order": "ASCENDING" },
         { "fieldPath": "isActive", "order": "ASCENDING" }
       ]
+    },
+    {
+      "//": "REQUIRED (slice A). ownPeriodPhotos in recapService: your own photos in a Wrapped period (ownerId ==, nightKey range) for the solo, crew and collage pages. Without it those pages are left out.",
+      "collectionGroup": "memories",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "ownerId", "order": "ASCENDING" },
+        { "fieldPath": "nightKey", "order": "ASCENDING" }
+      ]
     }
   ],
   "fieldOverrides": [

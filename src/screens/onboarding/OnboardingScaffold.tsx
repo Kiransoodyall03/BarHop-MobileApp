@@ -117,7 +117,7 @@ const createStyles = (colors: ThemeColors) =>
     skip: { color: colors.textMuted, fontSize: 15, fontWeight: '600' },
     content: { paddingHorizontal: 24, paddingTop: 20, paddingBottom: 24 },
     stepLabel: {
-      color: colors.primary,
+      color: colors.primaryText,
       fontSize: 13,
       fontWeight: '700',
       letterSpacing: 1,

@@ -301,7 +301,7 @@ export function MiniTabBar({ active }: { active: MiniTab }) {
     <View style={styles.bar}>
       {TABS.map((tab) => {
         const focused = tab.id === active;
-        const tint = focused ? colors.primary : colors.textFaint;
+        const tint = focused ? colors.primaryText : colors.textFaint;
         return (
           <View key={tab.id} style={styles.tab}>
             <Ionicons name={focused ? tab.on : tab.off} size={13} color={tint} />

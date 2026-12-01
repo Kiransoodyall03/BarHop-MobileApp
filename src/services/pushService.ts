@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
@@ -51,6 +52,7 @@ export async function registerForPushNotifications(uid: string): Promise<string 
         importance: Notifications.AndroidImportance.DEFAULT,
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
       });
+      await ensureRecapsChannel();
     }
 
     const projectId =
@@ -129,4 +131,56 @@ export async function sendSquadChatNotification(
   } catch (error) {
     console.warn('[pushService] chat notification failed:', error);
   }
+}
+
+// ── Recap notifications (Memory Map + Wrapped, slice A) ────────────────────
+
+export const MORNING_AFTER_ID = 'morning-after';
+// 'off' when the user turned the morning-after recap off. On the device, so
+// the background visit task can read it offline.
+export const MORNING_AFTER_OFF_KEY = 'barhop.notify.morningAfter';
+
+export async function ensureRecapsChannel(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  await Notifications.setNotificationChannelAsync('recaps', {
+    name: 'Recaps',
+    importance: Notifications.AndroidImportance.DEFAULT,
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+  });
+}
+
+// 11:00 SAST (09:00 UTC) on the day after the night that nightKey names.
+export function morningAfterAt(nightKey: string): number {
+  const [y, m, d] = nightKey.split('-').map(Number);
+  return Date.UTC(y, m - 1, d + 1, 9, 0);
+}
+
+/**
+ * Schedules (or replaces) the one pending morning-after recap. Never throws:
+ * a missing permission or a past date just means no notification.
+ */
+export async function scheduleMorningAfter(nightKey: string, venueNames: string[]): Promise<void> {
+  try {
+    if ((await AsyncStorage.getItem(MORNING_AFTER_OFF_KEY)) === 'off') return;
+    const at = morningAfterAt(nightKey);
+    if (at <= Date.now()) return;
+    if ((await Notifications.getPermissionsAsync()).status !== 'granted') return;
+    await ensureRecapsChannel();
+    const where = venueNames.length > 1 ? `${venueNames[0]} and ${venueNames.length - 1} more` : venueNames[0];
+    await Notifications.scheduleNotificationAsync({
+      identifier: MORNING_AFTER_ID,
+      content: {
+        title: 'Your night, recapped',
+        body: where ? `Last night at ${where}. Tap to see your card.` : 'Tap to see last night\'s card.',
+        data: { type: 'night', nightKey },
+      },
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: 'recaps' },
+    });
+  } catch (error) {
+    console.warn('[pushService] morning-after schedule failed:', error);
+  }
+}
+
+export async function cancelMorningAfter(): Promise<void> {
+  await Notifications.cancelScheduledNotificationAsync(MORNING_AFTER_ID).catch(() => undefined);
 }

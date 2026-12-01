@@ -208,5 +208,5 @@ const createStyles = (colors: ThemeColors) =>
 
     laterButton: { marginTop: 14, paddingVertical: 6 },
     laterText: { color: colors.textMuted, fontSize: 14, fontWeight: '600' },
-    doneText: { color: colors.primary, fontSize: 15, fontWeight: '700' },
+    doneText: { color: colors.primaryText, fontSize: 15, fontWeight: '700' },
   });

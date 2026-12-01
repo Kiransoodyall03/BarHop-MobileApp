@@ -76,7 +76,8 @@ const ShareCard = forwardRef<View, ShareCardProps>(function ShareCard({ colourwa
         {children(c, unit)}
       </View>
       {watermark ? (
-        <View style={[styles.footer, { paddingBottom: unit * 5 }]}>
+        // A chip in the slide's own colour, so the footer reads even where it sits on the art.
+        <View style={[styles.footer, { marginBottom: unit * 4, backgroundColor: c.bg, borderRadius: unit * 3, paddingHorizontal: unit * 4, paddingVertical: unit * 2 }]}>
           <BarHopLogo width={unit * 24} onDark={c.dark} />
           <Text style={{ color: c.ink, fontSize: unit * 3, fontWeight: '800', marginTop: unit * 1, opacity: 0.85 }}>
             Get BarHop on Google Play
@@ -94,47 +95,48 @@ export default ShareCard;
  */
 function EdgeArt({ variant, c, width: w, height: h }: { variant: ArtVariant; c: Colourway; width: number; height: number }) {
   const rects = useMemo(() => {
-    const out: { x: number; y: number; w: number; h: number; fill: string; o: number }[] = [];
-    const step = w / 14;
+    // Solid colours only: faded bars mix into grey on the bright backgrounds.
+    // Every variant keeps to the outer ~20% so text in the middle stays clear.
+    const out: { x: number; y: number; w: number; h: number; fill: string }[] = [];
+    const step = w / 16;
     if (variant === 'stairs') {
       // Two diagonal staircases, top-right and bottom-left, built from offset bars.
-      for (let i = 0; i < 9; i++) {
-        const len = w * (0.62 - i * 0.06);
-        out.push({ x: w - len, y: i * step * 0.9, w: len, h: step * 0.9, fill: i % 2 ? c.b : c.a, o: 1 - i * 0.07 });
-        out.push({ x: 0, y: h - (i + 1) * step * 0.9, w: len, h: step * 0.9, fill: i % 2 ? c.a : c.b, o: 1 - i * 0.07 });
+      for (let i = 0; i < 6; i++) {
+        const len = w * (0.5 - i * 0.07);
+        out.push({ x: w - len, y: i * step, w: len, h: step, fill: i % 2 ? c.b : c.a });
+        out.push({ x: 0, y: h - (i + 1) * step, w: len, h: step, fill: i % 2 ? c.a : c.b });
       }
     } else if (variant === 'pixels') {
-      // Pixel columns down both sides that open into a diamond in the middle.
+      // Pixel columns down both sides that narrow towards the middle.
       const rows = Math.ceil(h / step);
       for (let r = 0; r < rows; r++) {
         const dist = Math.abs(r - rows / 2) / (rows / 2); // 0 at the middle, 1 at the ends
-        const cols = Math.max(1, Math.round(1 + dist * 5));
+        const cols = Math.max(1, Math.round(1 + dist * 2.5));
         for (let k = 0; k < cols; k++) {
           const fill = (r + k) % 2 ? c.a : c.b;
-          out.push({ x: k * step, y: r * step, w: step, h: step, fill, o: 1 - k * 0.12 });
-          out.push({ x: w - (k + 1) * step, y: r * step, w: step, h: step, fill, o: 1 - k * 0.12 });
+          out.push({ x: k * step, y: r * step, w: step, h: step, fill });
+          out.push({ x: w - (k + 1) * step, y: r * step, w: step, h: step, fill });
         }
       }
     } else if (variant === 'bands') {
       // Zigzag bands across the top and bottom edges.
-      for (let band = 0; band < 3; band++) {
-        for (let k = 0; k < 14; k++) {
-          const lift = (k % 4) * step * 0.35 + band * step * 0.8;
+      for (let band = 0; band < 2; band++) {
+        for (let k = 0; k < 16; k++) {
+          const lift = (k % 4) * step * 0.4 + band * step;
           const fill = band % 2 ? c.b : c.a;
-          out.push({ x: k * step, y: lift, w: step + 1, h: step * 0.8, fill, o: 1 - band * 0.2 });
-          out.push({ x: k * step, y: h - lift - step * 0.8, w: step + 1, h: step * 0.8, fill, o: 1 - band * 0.2 });
+          out.push({ x: k * step, y: lift, w: step + 1, h: step, fill });
+          out.push({ x: k * step, y: h - lift - step, w: step + 1, h: step, fill });
         }
       }
     } else {
-      // Nested squares stepping out of all four corners.
-      for (let i = 0; i < 6; i++) {
-        const s = step * (5 - i * 0.7);
+      // Nested blocks stepping out of all four corners.
+      for (let i = 0; i < 4; i++) {
+        const s = step * (3.2 - i * 0.7);
         const fill = i % 2 ? c.b : c.a;
-        const o = 1 - i * 0.1;
-        out.push({ x: 0, y: 0, w: s * 1.6, h: s, fill, o });
-        out.push({ x: w - s * 1.6, y: 0, w: s * 1.6, h: s, fill, o });
-        out.push({ x: 0, y: h - s, w: s * 1.6, h: s, fill, o });
-        out.push({ x: w - s * 1.6, y: h - s, w: s * 1.6, h: s, fill, o });
+        out.push({ x: 0, y: 0, w: s * 1.5, h: s, fill });
+        out.push({ x: w - s * 1.5, y: 0, w: s * 1.5, h: s, fill });
+        out.push({ x: 0, y: h - s, w: s * 1.5, h: s, fill });
+        out.push({ x: w - s * 1.5, y: h - s, w: s * 1.5, h: s, fill });
       }
     }
     return out;
@@ -142,7 +144,7 @@ function EdgeArt({ variant, c, width: w, height: h }: { variant: ArtVariant; c: 
   return (
     <Svg width={w} height={h}>
       {rects.map((r, i) => (
-        <Rect key={i} x={r.x} y={r.y} width={r.w} height={r.h} fill={r.fill} opacity={r.o} />
+        <Rect key={i} x={r.x} y={r.y} width={r.w} height={r.h} fill={r.fill} />
       ))}
     </Svg>
   );
@@ -179,6 +181,6 @@ export function CardImage({
 const styles = StyleSheet.create({
   card: { overflow: 'hidden' },
   content: { flex: 1, justifyContent: 'center' },
-  footer: { alignItems: 'center' },
+  footer: { alignItems: 'center', alignSelf: 'center' },
   missing: { backgroundColor: 'rgba(127,127,127,0.35)' },
 });

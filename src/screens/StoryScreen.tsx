@@ -438,7 +438,7 @@ export default function StoryScreen({ navigation, route }: Props) {
         const photo = night.photos[0];
         return setSlides([{
           key: 'night',
-          art: 'stairs',
+          art: 'corners', // a busy card: keep the art in the corners, clear of the text
           images: photo ? 2 : 0,
           hide: { kind: 'nights', key: id, label: 'Hide this night' },
           render: (c, u, s) => (

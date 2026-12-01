@@ -302,6 +302,20 @@ async function main() {
     await expect('another user gets your Wrapped', false, () => getDoc(doc(stranger.db, 'wrapped', `${host.uid}_2027-11`)));
     await expect('a client writes a Wrapped', false, () => setDoc(doc(host.db, 'wrapped', `${host.uid}_2027-12`), { ownerId: host.uid }));
     await expect('a client lists wrapped', false, () => getDocs(query(collection(host.db, 'wrapped'), where('ownerId', '==', host.uid))));
+    // friendships.acceptedAt: set once on accept, then frozen (Wrapped crew counts from it).
+    const pair = doc(host.db, 'friendships', [host.uid, stranger.uid].sort().join('_'));
+    const pairFor = (db) => doc(db, 'friendships', [host.uid, stranger.uid].sort().join('_'));
+    await expect('a request carrying acceptedAt', false, () =>
+      setDoc(pair, { users: [host.uid, stranger.uid], status: 'pending', requestedBy: host.uid, profiles: {}, acceptedAt: serverTimestamp() }));
+    await expect('a friend request', true, () =>
+      setDoc(pair, { users: [host.uid, stranger.uid], status: 'pending', requestedBy: host.uid, profiles: {} }));
+    await expect('accepting with acceptedAt = now', true, () =>
+      updateDoc(pairFor(stranger.db), { status: 'accepted', acceptedAt: serverTimestamp() }));
+    await expect('rewriting acceptedAt', false, () =>
+      updateDoc(pairFor(host.db), { acceptedAt: Timestamp.fromMillis(0) }));
+    await expect('a profile update leaves acceptedAt alone', true, () =>
+      updateDoc(pairFor(host.db), { [`profiles.${host.uid}`]: { displayName: 'H', photoURL: null } }));
+
     await expect('owner saves recapHidden and notify', true, () =>
       setDoc(doc(host.db, 'users', host.uid), { recapHidden: { venues: arrayUnion('fsq123') }, notify: { monthly: false } }, { merge: true }));
   }

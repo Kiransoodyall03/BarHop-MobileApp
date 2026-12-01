@@ -89,9 +89,9 @@
   - The monthly push, the December teaser and the annual push are **server pushes** from `publishWrapped`. They only go to users whose doc was written in a push run.
   - The morning-after opt-out is stored on the device, so the background task can read it offline. The monthly and annual opt-outs are `users/{uid}.notify`, which the function reads. Whether a recap has been viewed is stored on the device.
   - Why: the phone knows about the visit first, and a local notification works without FCM. Only the server knows a recap exists for someone who hasn't opened the app. Clients are denied writes to `wrapped`.
-- **(f) One scheduled function, `publishWrapped`,** with cron `0 10 1,8 * *` in Africa/Johannesburg.
+- **(f) One scheduled function, `publishWrapped`,** with cron `0 10 1,9 * *` in Africa/Johannesburg.
   - On the 1st it builds last month (`YYYY-MM`) and pushes. On 1 December its push also teases the annual.
-  - On the 8th it rebuilds last month with push off, which picks up visits written late and hides made since. On 8 December it also builds the year (`YYYY`, nights from 1 Jan to 7 Dec), skipped while the year is before 2027.
+  - On the 9th it rebuilds last month with push off, which picks up visits written late and hides made since. On 9 December it also builds the year (`YYYY`, nights from 1 Jan to 8 Dec), skipped while the year is before 2027.
   - The persona rules and the percentile maths exist only in its `_pure` builder. Hidden venues and nights are dropped before anything is counted.
   - Why: cents per month at today's scale, and one place for the maths.
 - **(g) Cards.** One 9:16 `ShareCard` renders the single photo, the bundle collage, the morning-after card and every Wrapped slide.
@@ -153,7 +153,8 @@ The build splits into two slices that share almost no files, so two developers c
 **Contracts (agreed in slice 0, changed only by agreement)**
 1. Slice A exports from `visitService.ts`: `visitsTonight(): Promise<VisitTonight[]>` (`{id, venueKey, venueName, source, arrivedAt}`), `checkInOptions(): Promise<VisitVenue[]>` (throws `CheckInError` with a user-facing message), `checkIn(venue): Promise<void>`, `flushVisitQueue(): Promise<void>`, and `isVisitVerified` from `src/utils/visits.ts`. Slice B's FAB (step 10) shows its own picker over `checkInOptions()`, because an Android alert holds only 3 buttons; `postMemory` (step 8) calls `flushVisitQueue`. Slice B also shows `WrappedLocationSheet` the first time the map opens, when `shouldAskForAutomaticNights()` (`WrappedProfileSection.tsx`) is true. (Changed 2026-11-30 while building slice A.)
 2. Slice A's `StoryScreen` takes `{kind: 'photo' | 'bundle' | 'night' | 'month' | 'year', id}`. Slice B only navigates to it, with `photo` (a memory id) and `bundle` (`{venueKey}_{nightKey}`), and never renders cards itself.
-3. Both slices read the memory doc shape in the Data model. Slice B owns its writes; Slice A's Wrapped builder and morning-after card only read it.
+3. Both slices read the memory doc shape in the Data model. Slice B owns its writes; Slice A's Wrapped builder and morning-after card only read it, and need exactly these fields: `ownerId`, `venueKey`, `venueName`, `nightKey`, `visibility`, `hidden`, `likeCount`, `backUrl`, `frontUrl`. The `MemoryDoc` type in `src/services/recapService.ts` is that contract; slice B imports it for its writes, so a renamed field fails typecheck instead of leaving the photo slides empty.
+4. Friendships carry `acceptedAt`, set on accept (done in slice A, 2026-12-01). Wrapped's crew counts shared nights from it.
 
 **Merge points**
 - Rules: each slice adds checks to `check-rules.js` in its own section. Rules part 1 is deployed once, when both slices' blocks are in (developer 2 deploys from the webapp), and before either slice's device tests. Part 2 stays as in the Release checklist.
@@ -268,7 +269,7 @@ The build splits into two slices that share almost no files, so two developers c
     - items in `recapHidden` removed. A night that is fully hidden has no card, no badge and no notification.
 18. **`cloud-functions/publishWrapped.js`.** See Cloud functions.
 19. **Profile.** A new "Your Wrapped" section goes between the identity block (`ProfileScreen.tsx` L313) and Subscription (L315).
-    - **Rows:** last night; the latest month; the year (from 1 to 7 December, from 2027 on, this row says "drops 8 Dec"); Automatic nights on/off, which opens the sheet from step 7; "Hidden from recaps", which lists hidden items so they can be unhidden.
+    - **Rows:** last night; the latest month; the year (from 1 to 8 December, from 2027 on, this row says "drops 9 Dec"); Automatic nights on/off, which opens the sheet from step 7; "Hidden from recaps", which lists hidden items so they can be unhidden.
     - **Empty state:** "Check in or turn on automatic nights to start your Wrapped".
     - **Settings toggles** reuse the switch at L414-430: Morning-after recap (stored on the device), and Monthly Wrapped and Annual Wrapped (`users/{uid}.notify`, saved with `updateProfile`).
     - **`src/hooks/useRecaps.ts`:**
@@ -277,7 +278,7 @@ The build splits into two slices that share almost no files, so two developers c
     - The DEV-only section (L519-540) gets "Preview sample Wrapped", which shows a sample monthly and annual doc.
 20. **Hide.** "Hide this venue" and "Hide this night" appear on the morning-after card and on the Wrapped venue slides. They `arrayUnion` into `recapHidden`, then refresh the fence candidates and re-register the fences.
     - The viewer drops hidden items from a Wrapped that was already built, including a top photo from a hidden venue or night, and drops crew members who are no longer in `useFriends().friends`.
-    - shortcut: a built doc keeps its old counts, and crew from a night hidden later, until the next rebuild (the 8th covers the first week). Add a rebuild callable for the owner if users ask for it.
+    - shortcut: a built doc keeps its old counts, and crew from a night hidden later, until the next rebuild (the 9th covers the first week). Add a rebuild callable for the owner if users ask for it.
 
 ### F. Road routes on the itinerary (step 21, added 2026-11-29)
 
@@ -423,8 +424,8 @@ Goal: plan lines follow streets and leg labels show real travel times. Today's d
 
 ## Cloud functions
 - **Where they live and how they deploy:** write them in `cloud-functions/` and copy them to the webapp's `functions/` with the `/* eslint-disable max-len, valid-jsdoc, require-jsdoc */` header. Export them from `index.js` and deploy each one with `--only functions:<name>`. All use the v2 API in the default region, `us-central1`.
-- **`publishWrapped`:** `onSchedule({schedule: '0 10 1,8 * *', timeZone: 'Africa/Johannesburg', timeoutSeconds: 540, memory: '512MiB', retryCount: 0})`.
-  - **Which periods (`_pure.periodsFor(now)`):** on the 1st, last month with push; on the 8th, last month again with push off, plus on 8 December from 2027 the year (nights from 1 Jan to 7 Dec) with push. On any other date it exits before reading anything.
+- **`publishWrapped`:** `onSchedule({schedule: '0 10 1,9 * *', timeZone: 'Africa/Johannesburg', timeoutSeconds: 540, memory: '512MiB', retryCount: 0})`.
+  - **Which periods (`_pure.periodsFor(now)`):** on the 1st, last month with push; on the 9th, last month again with push off, plus on 9 December from 2027 the year (nights from 1 Jan to 8 Dec). The 9th because a visit can wait up to 7 days in a phone's offline queue with push. On any other date it exits before reading anything.
   - **What it reads:** `visits` and `memories` with `nightKey` in the period (a single-field range); the `users` docs of everyone with visits, through `getAll` in chunks of 100, for `recapHidden`, `notify` and `expoPushToken`; the `friendships` docs of pairs who were at the same venue on the same night, through `getAll`. It **never reads `swipedVenues` or `itineraries`.**
   - **`_pure.buildWrapped()`:**
     - **Dropped first:** visits where `nightKey !== nightKeyOf(arrivedAt)`, and hidden venues and nights, both from the owner's stats and from other people's crews.
@@ -475,7 +476,7 @@ Goal: plan lines follow streets and leg labels show real travel times. Today's d
   - a hidden night and a hidden venue are left out of your own stats and out of the friend's crew;
   - the persona order, with arrivals at 00:30 and 01:30 counting as Night Owl and as later than 23:30;
   - percentiles are `null` below 30 users; with 30 users holding 1 to 30 nights, the top user gets 29/30 and tied users get the same value;
-  - `periodsFor`: the 1st pushes last month, the 8th rebuilds it with push off, and 8 December 2026 builds no annual;
+  - `periodsFor`: the 1st pushes last month, the 9th rebuilds it with push off, and 9 December 2026 builds no annual;
   - only Didit `Approved` writes `verifiedUsers`; `weekKeyOf`; `publishLeaderboard`'s `_pure` row builder, given a public photo with 5 likes, a private one with 20 and a hidden one with 30, ranks only the public one;
   - the road-route pure helpers (F, Test).
 - **`scripts/admin/check-rules.js`** (emulator). It seeds the server-only docs through the existing owner REST path. A denial passes even when a block is missing, so every new collection also gets an allowed check.
@@ -518,6 +519,7 @@ Goal: plan lines follow streets and leg labels show real travel times. Today's d
    - Upload the FCM V1 key with `eas credentials`. Without it and the `google-services.json` from step 1, the monthly and annual pushes do nothing.
 4. **Order:**
    - Rules part 1, the indexes and the Storage rules go live before any device test (step 4).
+   - **Rules part 1 must be live before the app update reaches anyone.** Until then every visit write is refused, and visits still queued after 7 days are dropped for good (the rule's own window).
    - Functions must be live before the next 1st of the month.
    - The ORS spot-check (F) happens before any road-route code is written.
    - Rules part 2 (friendships create) goes live only once the new version is live on Play. Deployed earlier, it denies every 1.3.0 add-by-code request (1.3.0 sends no `viaCode`) for the whole review. After it, Play's immediate-update gate moves 1.3.0 users to the new version.

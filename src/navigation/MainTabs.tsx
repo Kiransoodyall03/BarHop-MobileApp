@@ -1,10 +1,13 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from './AppNavigator';
-import { applyHiddenToFences, onAppActive, saveHiddenLocally } from '../services/visitService';
+import * as Location from 'expo-location';
+import { applyHiddenToFences, automaticNightsOn, onAppActive, saveHiddenLocally } from '../services/visitService';
+import WrappedLocationSheet from '../components/WrappedLocationSheet';
+import { shouldAskForAutomaticNights } from '../components/WrappedProfileSection';
 import { unseenCount, useRecaps, useRecapsRefresh } from '../hooks/useRecaps';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -116,6 +119,24 @@ export default function MainTabs() {
   const response = Notifications.useLastNotificationResponse();
   useRecapsRefresh(uid);
 
+  // Until the map has its Check in button (slice B), automatic nights are the only
+  // way visits get recorded, so ask once here as well; the shared "asked" key
+  // keeps it to one ask across launch, Profile and the map.
+  const [askAutoNights, setAskAutoNights] = useState(false);
+  useEffect(() => {
+    if (!uid) return;
+    let live = true;
+    const t = setTimeout(async () => {
+      // The fallback build has no background permission in its manifest: this throws there.
+      const available = await Location.getBackgroundPermissionsAsync().then(() => true, () => false);
+      if (live && available && (await shouldAskForAutomaticNights()) && !(await automaticNightsOn())) setAskAutoNights(true);
+    }, 2500); // after first-launch notices have had their turn
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [uid]);
+
   // Visits: flush the queue and re-register fences at launch and on every foreground.
   useEffect(() => {
     if (!uid) return;
@@ -199,6 +220,7 @@ export default function MainTabs() {
       />
     </Tab.Navigator>
     <OneTimeNotices />
+    <WrappedLocationSheet visible={askAutoNights} onDone={() => setAskAutoNights(false)} />
     </>
   );
 }

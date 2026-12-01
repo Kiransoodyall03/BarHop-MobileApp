@@ -197,25 +197,28 @@ const place = {
   assert.deepStrictEqual(me.crew[0].nightKeys, ['2026-11-06', '2026-11-13']);
   assert.strictEqual(wr.percentileRank(values.slice(0, 29), 29), null);
 
-  // Venue photos: a claimed venue's own image beats its stub photo; no photo -> null.
-  const photos = wr.venuePhotoMap(
-    [{ venues: [{ placeId: 'bar1', photoUrl: 'stub1' }, { placeId: 'bar2', photoUrl: 'stub2' }, { placeId: 'bar3' }] }],
-    [{ id: 'doc9', placeId: 'bar1', images: ['', 'own1'] }, { id: 'lonely', images: ['own-lonely'] }],
+  // Venue info: a claimed venue's own name and image beat its stub's; no photo -> null;
+  // an unknown venue keeps the name from its visits.
+  const info = wr.venueInfoMap(
+    [{ venues: [{ placeId: 'bar1', name: 'Stub One', photoUrl: 'stub1' }, { placeId: 'bar2', name: 'Bar Two', photoUrl: 'stub2' }, { placeId: 'bar3', name: 'Bar Three' }] }],
+    [{ id: 'doc9', placeId: 'bar1', name: 'Renamed One', images: ['', 'own1'] }, { id: 'lonely', name: 'Lonely', images: ['own-lonely'] }],
   );
-  const withPhotos = wr.withVenuePhotos({ me: { topVenues: [{ venueKey: 'bar1' }, { venueKey: 'bar2' }, { venueKey: 'bar3' }, { venueKey: 'lonely' }] } }, photos);
-  assert.deepStrictEqual(withPhotos.me.topVenues.map((x) => x.photo), ['own1', 'stub2', null, 'own-lonely']);
+  const withInfo = wr.withVenueInfo({ me: { topVenues: [{ venueKey: 'bar1', name: 'Old' }, { venueKey: 'bar2', name: 'Old' }, { venueKey: 'bar3', name: 'Old' }, { venueKey: 'lonely', name: 'Old' }, { venueKey: 'gone', name: 'Kept' }] } }, info);
+  assert.deepStrictEqual(withInfo.me.topVenues.map((x) => x.photo), ['own1', 'stub2', null, 'own-lonely', null]);
+  assert.deepStrictEqual(withInfo.me.topVenues.map((x) => x.name), ['Renamed One', 'Bar Two', 'Bar Three', 'Lonely', 'Kept']);
 
   // Minimum 2 nights for a Wrapped.
   assert.deepStrictEqual(wr.buildWrapped({ period: '2026-11', annual: false, visits: [v('one', 'a', '2026-11-06', '22:00')], memories: [], hiddenByUid: {}, friendships: {} }), {});
 
   // Which periods each run builds (10:00 SAST = 08:00 UTC).
   assert.deepStrictEqual(wr.periodsFor(Date.UTC(2027, 0, 1, 8)), [{ period: '2026-12', push: true, teaser: false }]);
-  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2027, 10, 8, 8)), [{ period: '2027-10', push: false, teaser: false }]);
-  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2026, 11, 8, 8)), [{ period: '2026-11', push: false, teaser: false }]); // no 2026 annual
+  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2027, 10, 9, 8)), [{ period: '2027-10', push: false, teaser: false }]);
+  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2027, 10, 8, 8)), []); // the 8th builds nothing now
+  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2026, 11, 9, 8)), [{ period: '2026-11', push: false, teaser: false }]); // no 2026 annual
   assert.deepStrictEqual(wr.periodsFor(Date.UTC(2027, 11, 1, 8)), [{ period: '2027-11', push: true, teaser: true }]);
-  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2027, 11, 8, 8)).map((r) => r.period), ['2027-11', '2027']);
-  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2027, 11, 9, 8)), []);
-  assert.deepStrictEqual(wr.nightRange('2027'), ['2027-01-01', '2027-12-07']);
+  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2027, 11, 9, 8)).map((r) => r.period), ['2027-11', '2027']);
+  assert.deepStrictEqual(wr.periodsFor(Date.UTC(2027, 11, 10, 8)), []);
+  assert.deepStrictEqual(wr.nightRange('2027'), ['2027-01-01', '2027-12-08']);
 }
 
 // ── Memory Map + Wrapped, slice B asserts (countReports, publishLeaderboard, Didit, getItineraryRoute) ──

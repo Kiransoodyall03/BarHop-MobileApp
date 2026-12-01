@@ -151,6 +151,8 @@ export async function sendFriendRequest(
         tx.update(ref, {
           status: 'accepted',
           [`profiles.${myUid}`]: mySnapshot,
+          // Wrapped counts shared nights from here; createdAt is only when the request was sent.
+          acceptedAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
         return;
@@ -183,6 +185,7 @@ export async function acceptFriendRequest(
   await updateDoc(doc(db, 'friendships', pairId), {
     status: 'accepted',
     [`profiles.${myUid}`]: mySnapshot,
+    acceptedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
 }

@@ -65,7 +65,7 @@ export default function WrappedProfileSection({ styles }: { styles: WrappedSecti
   const unseen = (id: RecapId) => !recaps.seen.includes(id);
   const today = nightKeyOf(Date.now());
   const [y, m, d] = today.split('-').map(Number);
-  const annualPending = m === 12 && d < 8 && y >= 2027;
+  const annualPending = m === 12 && d < 9 && y >= 2027;
 
   const rows: { id: RecapId; title: string; subtitle: string; params: RootStackParamList['Story'] }[] = [];
   if (recaps.lastNight) rows.push({ id: `night:${recaps.lastNight}`, title: 'Last night', subtitle: 'Your morning-after card', params: { kind: 'night', id: recaps.lastNight } });
@@ -149,7 +149,7 @@ export default function WrappedProfileSection({ styles }: { styles: WrappedSecti
             <Ionicons name="time-outline" size={22} color={colors.accent} />
             <View style={styles.rowBody}>
               <Text style={styles.rowTitle}>{y} Wrapped</Text>
-              <Text style={styles.rowSubtitle}>Drops 8 December</Text>
+              <Text style={styles.rowSubtitle}>Drops 9 December</Text>
             </View>
           </View>
           <View style={styles.divider} />

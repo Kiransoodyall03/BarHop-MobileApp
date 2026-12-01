@@ -301,7 +301,8 @@ export async function refreshFenceCandidates(fix: Point): Promise<void> {
     .sort((a, b) => metersBetween(fix, a) - metersBetween(fix, b))
     .slice(0, MAX_FENCE_VENUES);
   // Venue loading falls back to [] on network errors: keep the old list rather than save an empty one as fresh.
-  if (reach.districtIds.length === 0 || venues.length === 0) throw new Error('venue list came back empty');
+  // Areas with no seeded district still have published Creator venues, so only nothing at all counts as failed.
+  if (venues.length === 0) throw new Error('venue list came back empty');
   await locked(() => writeJson(FENCES_KEY, { at: now, centre: fix, venues } satisfies FenceCache));
   await registerFences(fix);
 }

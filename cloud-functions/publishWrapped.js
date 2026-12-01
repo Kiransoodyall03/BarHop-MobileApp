@@ -7,10 +7,12 @@
 //   exports.publishWrapped = require("./publishWrapped").publishWrapped;
 //   firebase deploy --only functions:publishWrapped
 //
-// Runs 10:00 SAST on the 1st and the 8th:
+// Runs 10:00 SAST on the 1st and the 9th:
 // - the 1st builds last month and pushes (1 December from 2027 also teases the annual);
-// - the 8th rebuilds last month with push off (late visits, new hides), and on
-//   8 December from 2027 builds the year (nights 1 Jan to 7 Dec) and pushes.
+// - the 9th rebuilds last month with push off (late visits, new hides), and on
+//   9 December from 2027 builds the year (nights 1 Jan to 8 Dec) and pushes.
+//   The 9th, not earlier: a visit can sit in a phone's offline queue for up to
+//   7 days, so a night on the last of the month can arrive as late as the 8th.
 // It never reads swipedVenues or itineraries: Wrapped is built from real visits only.
 
 const {onSchedule} = require("firebase-functions/v2/scheduler");
@@ -34,7 +36,7 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 
 exports.publishWrapped = onSchedule(
     {
-      schedule: "0 10 1,8 * *",
+      schedule: "0 10 1,9 * *",
       timeZone: "Africa/Johannesburg",
       timeoutSeconds: 540,
       memory: "512MiB",
@@ -64,7 +66,7 @@ function periodsFor(nowMs) {
   const lastMonth = m === 1 ? `${y - 1}-12` : `${y}-${pad(m - 1)}`;
   const december = m === 12 && y >= FIRST_ANNUAL_YEAR;
   if (day === 1) return [{period: lastMonth, push: true, teaser: december}];
-  if (day === 8) {
+  if (day === 9) {
     const runs = [{period: lastMonth, push: false, teaser: false}];
     if (december) runs.push({period: String(y), push: true, teaser: false});
     return runs;
@@ -72,9 +74,9 @@ function periodsFor(nowMs) {
   return [];
 }
 
-// Inclusive nightKey range for 'YYYY-MM' or 'YYYY' (the year stops at 7 Dec, the day before it is built).
+// Inclusive nightKey range for 'YYYY-MM' or 'YYYY' (the year stops at 8 Dec, the day before it is built).
 function nightRange(period) {
-  return period.length === 4 ? [`${period}-01-01`, `${period}-12-07`] : [`${period}-01`, `${period}-31`];
+  return period.length === 4 ? [`${period}-01-01`, `${period}-12-08`] : [`${period}-01`, `${period}-31`];
 }
 
 const ms = (v) => (v && typeof v.toMillis === "function" ? v.toMillis() : Number(v) || 0);
@@ -203,23 +205,30 @@ function buildWrapped({period, annual, visits, memories, hiddenByUid, friendship
   return out;
 }
 
-// venueKey -> one photo URL. A claimed venue's own image wins over its Foursquare stub photo.
-function venuePhotoMap(districtSnapshots, creatorVenues) {
+// venueKey -> {name, photo}, today's values. A claimed venue's own name and image
+// win over its Foursquare stub's.
+function venueInfoMap(districtSnapshots, creatorVenues) {
   const map = new Map();
   for (const snap of districtSnapshots) {
-    for (const s of snap.venues || []) if (s.placeId && s.photoUrl) map.set(s.placeId, s.photoUrl);
+    for (const s of snap.venues || []) if (s.placeId) map.set(s.placeId, {name: s.name || null, photo: s.photoUrl || null});
   }
   for (const v of creatorVenues) {
+    const key = v.placeId || v.id;
     const image = (v.images || []).find((u) => typeof u === "string" && u.length > 0);
-    if (image) map.set(v.placeId || v.id, image);
+    const prev = map.get(key) || {};
+    map.set(key, {name: v.name || prev.name || null, photo: image || prev.photo || null});
   }
   return map;
 }
 
-// Adds photo (or null, for a coloured initial tile) to every top venue, in place.
-function withVenuePhotos(docs, photos) {
+// Every top venue gets its current name (a visit keeps the name from the night,
+// and claimed venues get renamed) and a photo, or null for a coloured initial tile.
+function withVenueInfo(docs, info) {
   for (const d of Object.values(docs)) {
-    d.topVenues = d.topVenues.map((v) => ({...v, photo: photos.get(v.venueKey) || null}));
+    d.topVenues = d.topVenues.map((v) => {
+      const i = info.get(v.venueKey) || {};
+      return {...v, name: i.name || v.name, photo: i.photo || null};
+    });
   }
   return docs;
 }
@@ -230,7 +239,7 @@ function pushMessage(period, teaser) {
   }
   const month = MONTHS[Number(period.slice(5, 7)) - 1];
   const body = teaser ?
-    `Your ${month} recap is ready. Your ${period.slice(0, 4)} Wrapped drops 8 December.` :
+    `Your ${month} recap is ready. Your ${period.slice(0, 4)} Wrapped drops 9 December.` :
     `Your ${month} recap is ready. See where the month took you.`;
   return {title: `Your ${month} Wrapped`, body, data: {type: "month", period}};
 }
@@ -276,7 +285,7 @@ async function runWrapped(db, period, {push = false, teaser = false} = {}) {
       db.collection("districtVenues").get(),
       db.collection("venues").where("published", "==", true).get(),
     ]);
-    withVenuePhotos(docs, venuePhotoMap(districts.docs.map((d) => d.data()), published.docs.map((d) => ({id: d.id, ...d.data()}))));
+    withVenueInfo(docs, venueInfoMap(districts.docs.map((d) => d.data()), published.docs.map((d) => ({id: d.id, ...d.data()}))));
   }
   const writer = db.bulkWriter();
   // A user who dropped below MIN_NIGHTS (say, by hiding a night) loses the old doc, or it would keep that night.
@@ -315,4 +324,4 @@ async function runWrapped(db, period, {push = false, teaser = false} = {}) {
 }
 
 exports.runWrapped = runWrapped;
-exports._pure = {periodsFor, nightRange, buildWrapped, percentileRank, personaOf, pushMessage, venuePhotoMap, withVenuePhotos};
+exports._pure = {periodsFor, nightRange, buildWrapped, percentileRank, personaOf, pushMessage, venueInfoMap, withVenueInfo};

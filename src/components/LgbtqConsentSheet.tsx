@@ -108,7 +108,7 @@ const createStyles = (colors: ThemeColors) =>
     title: { color: colors.text, fontSize: 20, fontWeight: '800' },
     body: { color: colors.textMuted, fontSize: 15, lineHeight: 22, marginBottom: 10 },
     link: {
-      color: colors.primary,
+      color: colors.primaryText,
       fontSize: 14,
       fontWeight: '700',
       textDecorationLine: 'underline',

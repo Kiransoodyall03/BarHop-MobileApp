@@ -65,7 +65,7 @@ export default function SquadSwitcherSheet({
                 <Text style={styles.rowMeta}>Your own deck, filtered to you</Text>
               </View>
               {activeSquadId === null && (
-                <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
+                <Ionicons name="checkmark-circle" size={20} color={colors.primaryText} />
               )}
             </Pressable>
 
@@ -98,7 +98,7 @@ export default function SquadSwitcherSheet({
                     </Text>
                   </View>
                   {active && (
-                    <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
+                    <Ionicons name="checkmark-circle" size={20} color={colors.primaryText} />
                   )}
                 </Pressable>
               );
@@ -165,7 +165,7 @@ const createStyles = (colors: ThemeColors) =>
       paddingHorizontal: 7,
       paddingVertical: 2,
     },
-    hostBadgeText: { color: colors.primary, fontSize: 10, fontWeight: '800' },
+    hostBadgeText: { color: colors.primaryText, fontSize: 10, fontWeight: '800' },
     footnote: {
       color: colors.textFaint,
       fontSize: 12,

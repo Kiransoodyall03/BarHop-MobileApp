@@ -59,9 +59,9 @@ export default function TuneDeckSheet({ visible, value, modes, onSelect, onClose
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
                 >
-                  <Ionicons name={row.icon as IconName} size={20} color={colors.primary} />
+                  <Ionicons name={row.icon as IconName} size={20} color={colors.primaryText} />
                   <Text style={styles.rowTitle}>{row.label}</Text>
-                  {active && <Ionicons name="checkmark-circle" size={20} color={colors.primary} />}
+                  {active && <Ionicons name="checkmark-circle" size={20} color={colors.primaryText} />}
                 </Pressable>
               );
             })}

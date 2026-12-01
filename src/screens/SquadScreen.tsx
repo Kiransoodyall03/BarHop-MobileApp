@@ -104,7 +104,7 @@ export default function SquadScreen({ navigation }: Props) {
   if (restoring) {
     return (
       <View style={[styles.centered, { paddingBottom: tabBarHeight }]}>
-        <ActivityIndicator size="large" color={colors.primary} />
+        <ActivityIndicator size="large" color={colors.primaryText} />
       </View>
     );
   }
@@ -177,7 +177,7 @@ export default function SquadScreen({ navigation }: Props) {
           style={({ pressed }) => [styles.secondaryButton, styles.chatButton, pressed && styles.dim]}
           onPress={() => squadId && rootNav.navigate('SquadChat', { squadId })}
         >
-          <Ionicons name="chatbubbles-outline" size={20} color={colors.primary} />
+          <Ionicons name="chatbubbles-outline" size={20} color={colors.primaryText} />
           <Text style={styles.secondaryButtonText}>Squad Chat</Text>
         </Pressable>
 
@@ -299,7 +299,7 @@ export default function SquadScreen({ navigation }: Props) {
             disabled={busy || pinInput.length < PIN_LENGTH}
           >
             {busy ? (
-              <ActivityIndicator color={colors.primary} />
+              <ActivityIndicator color={colors.primaryText} />
             ) : (
               <Text style={styles.secondaryButtonText}>Join Squad</Text>
             )}
@@ -313,7 +313,7 @@ export default function SquadScreen({ navigation }: Props) {
             setError(null);
           }}
         >
-          <Ionicons name="key-outline" size={18} color={colors.primary} />
+          <Ionicons name="key-outline" size={18} color={colors.primaryText} />
           <Text style={styles.secondaryButtonText}>Join with PIN</Text>
         </Pressable>
       )}
@@ -387,7 +387,7 @@ const createStyles = (colors: ThemeColors) =>
     squadRowBody: { flex: 1 },
     squadRowPin: { color: colors.text, fontSize: 16, fontWeight: '700', letterSpacing: 0.5 },
     squadRowMeta: { color: colors.textMuted, fontSize: 13, marginTop: 2 },
-    squadRowAction: { color: colors.primary, fontSize: 13, fontWeight: '700' },
+    squadRowAction: { color: colors.primaryText, fontSize: 13, fontWeight: '700' },
     soloRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -447,7 +447,7 @@ const createStyles = (colors: ThemeColors) =>
       justifyContent: 'center',
       marginTop: 14,
     },
-    secondaryButtonText: { color: colors.primary, fontSize: 16, fontWeight: '700' },
+    secondaryButtonText: { color: colors.primaryText, fontSize: 16, fontWeight: '700' },
     dim: { opacity: 0.6 },
     chatButton: { marginTop: 12 },
     joinBox: { marginTop: 14 },
@@ -466,7 +466,7 @@ const createStyles = (colors: ThemeColors) =>
 
     // State 2 — lobby
     lobbyLabel: {
-      color: colors.primary,
+      color: colors.primaryText,
       fontSize: 13,
       fontWeight: '700',
       letterSpacing: 2,
@@ -518,7 +518,7 @@ const createStyles = (colors: ThemeColors) =>
       paddingHorizontal: 10,
       paddingVertical: 3,
     },
-    hostBadgeText: { color: colors.primary, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
+    hostBadgeText: { color: colors.primaryText, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
     waitingText: { color: colors.textFaint, fontSize: 14, marginTop: 10, fontStyle: 'italic' },
     leaveButton: { alignItems: 'center', marginTop: 16, paddingVertical: 12 },
     leaveButtonText: { color: colors.nope, fontSize: 15, fontWeight: '700' },

@@ -396,7 +396,7 @@ export default function SwipeScreen() {
           </>
         ) : (
           <>
-            <ActivityIndicator size="large" color={colors.primary} />
+            <ActivityIndicator size="large" color={colors.primaryText} />
             <Text style={styles.loadingText}>Finding tonight&apos;s spots…</Text>
           </>
         )}
@@ -443,7 +443,7 @@ export default function SwipeScreen() {
               <Ionicons
                 name={hasManualAreas ? 'location' : 'map-outline'}
                 size={18}
-                color={hasManualAreas ? colors.primary : colors.text}
+                color={hasManualAreas ? colors.primaryText : colors.text}
               />
               {hasManualAreas && (
                 <View style={styles.filterBadge}>
@@ -462,7 +462,7 @@ export default function SwipeScreen() {
             <Ionicons
               name="color-wand-outline"
               size={18}
-              color={deck.vibe ? colors.primary : colors.text}
+              color={deck.vibe ? colors.primaryText : colors.text}
             />
           </Pressable>
           <Pressable style={styles.filterButton} onPress={() => setFiltersVisible(true)}>

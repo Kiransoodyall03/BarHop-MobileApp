@@ -257,7 +257,7 @@ export default function SquadChatScreen({ navigation, route }: Props) {
                       {BUBBLE_STYLES[id]?.name ?? 'Default'}
                     </Text>
                   </View>
-                  {bubble === id && <Ionicons name="checkmark" size={20} color={colors.primary} />}
+                  {bubble === id && <Ionicons name="checkmark" size={20} color={colors.primaryText} />}
                 </Pressable>
               );
             })}

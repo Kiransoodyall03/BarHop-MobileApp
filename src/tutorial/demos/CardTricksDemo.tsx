@@ -100,7 +100,7 @@ export default function CardTricksDemo({ active }: DemoProps) {
         </View>
         {DETAILS.map((row) => (
           <View key={row.text} style={styles.detailRow}>
-            <Ionicons name={row.icon} size={12} color={colors.primary} />
+            <Ionicons name={row.icon} size={12} color={colors.primaryText} />
             <MiniText style={styles.detailText}>{row.text}</MiniText>
           </View>
         ))}
@@ -169,7 +169,7 @@ const createStyles = (colors: ThemeColors) =>
       marginBottom: 12,
     },
     aboutLabel: {
-      color: colors.primary,
+      color: colors.primaryText,
       fontSize: 7,
       fontWeight: '700',
       letterSpacing: 1,

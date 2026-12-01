@@ -400,7 +400,7 @@ export default function StoryScreen({ navigation, route }: Props) {
   const [index, setIndex] = useState(0);
   const [settled, setSettled] = useState<Record<string, number>>({});
   const [entered, setEntered] = useState(false);
-  const [theme, setTheme] = useState<CardThemeName>('neon');
+  const [theme, setTheme] = useState<CardThemeName>('brand');
   const [watermark, setWatermark] = useState(true);
   const [upsell, setUpsell] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -548,7 +548,7 @@ export default function StoryScreen({ navigation, route }: Props) {
 
   const proOnly = (fn: () => void) => () => (isPro ? fn() : setUpsell(true));
   const themeNames = Object.keys(CARD_THEMES) as CardThemeName[];
-  const activeTheme = isPro ? theme : 'neon';
+  const activeTheme = isPro ? theme : 'brand';
   const c = colourwayFor(activeTheme, at);
 
   return (

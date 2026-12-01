@@ -1,5 +1,9 @@
-// BarHop "Sodium Light" theme: sodium-streetlamp amber primary, cobalt accent,
-// ink-brown surfaces in dark mode, parchment in light mode.
+// BarHop brand theme (2026-12-01): red-pink #EF1746 leads, with the brand
+// oranges, greens, blues and neutrals from the business palette.
+// Fills (`primary`: buttons, chips, tints) use the brand pink exactly, with black
+// labels (4.9:1). Text and icons use `primaryText`, the nearest shade of a brand
+// colour that reaches 4.5:1 (WCAG AA) on every surface and tint it sits on.
+// scripts/check-contrast.js mirrors these values and fails on drift.
 // DRIFT: the Creator webapp (tailwind.config.js + src/index.css) still uses
 // "Neon Sunset". The --color-* notes name the webapp variable each token maps to.
 
@@ -14,7 +18,8 @@ export interface ThemeColors {
   border: string;
   borderStrong: string;
   // Brand (webapp: primary / secondary)
-  primary: string;
+  primary: string; // fills: buttons, chips, active marks. The exact brand pink.
+  primaryText: string; // text and icons in the brand colour, tuned to 4.5:1
   primaryHover: string;
   onPrimary: string;
   accent: string;
@@ -36,66 +41,70 @@ export interface ThemeColors {
 }
 
 export const lightColors: ThemeColors = {
-  background: '#FAF6EF', // --color-surface
+  background: '#FCFCFC', // --color-surface
   surface: '#FFFFFF', // --color-surface-raised
-  surfaceLight: '#F1EADF', // --color-surface-overlay
-  border: '#E3D9CA', // --color-edge
-  borderStrong: '#C4B6A0', // --color-edge-strong
-  primary: '#9C5A00', // --color-primary
-  primaryHover: '#7F4900',
-  onPrimary: '#FFFFFF',
-  accent: '#2A52C4', // --color-secondary
+  // #FCFCFC, not #EFEFEF: brand-pink text is under 4.5:1 on #EFEFEF.
+  surfaceLight: '#FCFCFC', // --color-surface-overlay
+  border: '#D9D9D9', // --color-edge
+  borderStrong: '#B5B5B5', // --color-edge-strong
+  primary: '#EF1746', // --color-primary (fills)
+  primaryText: '#DB1540', // tuned by scripts/check-contrast.js
+  primaryHover: '#E51643',
+  // Black, not white: white on the brand pink is 4.3:1, black is 4.9:1.
+  onPrimary: '#000000',
+  accent: '#3564BC', // --color-secondary
   onAccent: '#FFFFFF',
-  text: '#1C1712', // --color-content
-  textMuted: '#5C5246',
-  textFaint: '#6F6457',
-  like: '#0A6F8C', // --color-success
-  nope: '#B81E48', // --color-danger
-  danger: '#B42318',
+  text: '#262626', // --color-content
+  textMuted: '#4A4A4A',
+  textFaint: '#616161',
+  like: '#177B32', // --color-success: brand green #1D9D3F, darkened for text
+  nope: '#C4324C', // --color-danger: brand #E73B5A, darkened for text
+  danger: '#AD510B', // brand orange #F37110, darkened for text
   // Translucent on purpose: the tab bar and action buttons float over content.
-  tabBarBg: 'rgba(255, 255, 255, 0.94)',
+  tabBarBg: 'rgba(255, 255, 255, 0.97)',
   actionButtonBg: 'rgba(255, 255, 255, 0.92)',
   // A tint, not a fill: active chips keep their primary/text labels on top of it.
-  chipActiveBg: 'rgba(156, 90, 0, 0.08)',
+  chipActiveBg: 'rgba(239, 23, 70, 0.05)',
   // Auth + Paywall wash. The strongest stop is capped so faint, primary and
   // danger text keep 4.5:1 on every stop.
-  authGradient: ['#FAF6EF', '#F8F0E2', '#F7EAD5'],
-  // Flat on purpose: one amber end to end, so onPrimary labels read the same everywhere.
-  buttonGradient: ['#9C5A00', '#9C5A00'],
+  authGradient: ['#FCFCFC', '#FEF9FA', '#FEF5F7'],
+  // Flat on purpose: one brand pink end to end, so onPrimary labels read the same everywhere.
+  buttonGradient: ['#EF1746', '#EF1746'],
 };
 
 export const darkColors: ThemeColors = {
-  background: '#14110D', // --color-surface (dark)
-  surface: '#1E1914', // --color-surface-raised
-  surfaceLight: '#29221B', // --color-surface-overlay
-  border: '#3A3127', // --color-edge
-  borderStrong: '#564939', // --color-edge-strong
-  primary: '#F2A93B', // --color-primary
-  primaryHover: '#F7BC5E',
-  // Dark ink, not white: white on this amber is only about 2:1.
-  onPrimary: '#1A1206',
-  accent: '#86AEFF', // --color-secondary
-  onAccent: '#0B1430',
-  text: '#F4EEE4', // --color-content
-  textMuted: '#BBB09F',
-  textFaint: '#958A7A',
-  like: '#5EC8E5', // --color-success
-  nope: '#FF6B86', // --color-danger
-  danger: '#FF7A66',
+  background: '#000000', // --color-surface (dark)
+  surface: '#262626', // --color-surface-raised
+  // #262626, not #313131: the brand pink and blue are under 4.5:1 on #313131.
+  surfaceLight: '#262626', // --color-surface-overlay
+  border: '#3D3D3D', // --color-edge
+  borderStrong: '#555555', // --color-edge-strong
+  primary: '#EF1746', // --color-primary (fills)
+  primaryText: '#FF5191', // tuned by scripts/check-contrast.js
+  primaryHover: '#FF4388',
+  onPrimary: '#000000',
+  accent: '#3697BC', // --color-secondary
+  onAccent: '#000000',
+  text: '#FFFFFF', // --color-content
+  textMuted: '#B5B5B5',
+  textFaint: '#A3A3A3',
+  like: '#2EB73E', // --color-success
+  nope: '#FF4388', // --color-danger
+  danger: '#F37110',
   // Translucent on purpose: the tab bar and action buttons float over content.
-  tabBarBg: 'rgba(15, 13, 10, 0.94)',
-  actionButtonBg: 'rgba(36, 30, 23, 0.92)',
+  tabBarBg: 'rgba(0, 0, 0, 0.94)',
+  actionButtonBg: 'rgba(38, 38, 38, 0.92)',
   // A tint, not a fill: active chips keep their primary/text labels on top of it.
-  chipActiveBg: 'rgba(242, 169, 59, 0.18)',
+  chipActiveBg: 'rgba(239, 23, 70, 0.14)',
   // Auth + Paywall wash. The strongest stop is capped so faint, primary and
   // danger text keep 4.5:1 on every stop.
-  authGradient: ['#14110D', '#24190C', '#30210C'],
-  // Flat on purpose: one amber end to end, so onPrimary labels read the same everywhere.
-  buttonGradient: ['#F2A93B', '#F2A93B'],
+  authGradient: ['#000000', '#12050A', '#1C0810'],
+  // Flat on purpose: one brand pink end to end, so onPrimary labels read the same everywhere.
+  buttonGradient: ['#EF1746', '#EF1746'],
 };
 
-/** Darkest neutral (dark tabBarBg). Scrims over photos and modals use it in BOTH themes. */
-const INK = '#0F0D0A';
+/** Darkest neutral (dark background). Scrims over photos and modals use it in BOTH themes. */
+const INK = '#000000';
 
 /** '#RRGGBB' + alpha → 'rgba(r, g, b, a)'. Theme tokens used with this must be 6-digit hex. */
 export function withAlpha(hex: string, alpha: number): string {
@@ -103,7 +112,7 @@ export function withAlpha(hex: string, alpha: number): string {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
-/** Ink-brown scrim at `alpha`, the same in both themes. */
+/** Black scrim at `alpha`, the same in both themes. */
 export function inkScrim(alpha: number): string {
   return withAlpha(INK, alpha);
 }

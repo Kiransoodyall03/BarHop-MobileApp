@@ -103,7 +103,7 @@ export default function VenueFiltersModal({
           </View>
           {readOnly ? (
             <View style={styles.hostBanner}>
-              <Ionicons name="people" size={15} color={colors.primary} />
+              <Ionicons name="people" size={15} color={colors.primaryText} />
               <Text style={styles.hostBannerText}>
                 Filters are set by your squad host and apply to the whole squad.
               </Text>

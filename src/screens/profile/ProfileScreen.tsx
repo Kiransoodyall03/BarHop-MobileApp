@@ -329,7 +329,7 @@ export default function ProfileScreen({ navigation }: Props) {
           <Ionicons
             name={isPro ? 'settings-outline' : 'sparkles'}
             size={22}
-            color={isPro ? colors.primary : colors.accent}
+            color={isPro ? colors.primaryText : colors.accent}
           />
           <View style={styles.rowBody}>
             <Text style={styles.rowTitle}>
@@ -347,7 +347,7 @@ export default function ProfileScreen({ navigation }: Props) {
         <View style={styles.divider} />
 
         <Pressable style={styles.row} onPress={() => setRedeemVisible(true)}>
-          <Ionicons name="ticket-outline" size={22} color={colors.primary} />
+          <Ionicons name="ticket-outline" size={22} color={colors.primaryText} />
           <View style={styles.rowBody}>
             <Text style={styles.rowTitle}>Redeem a code</Text>
             <Text style={styles.rowSubtitle}>Unlock Pro with a voucher</Text>
@@ -358,7 +358,7 @@ export default function ProfileScreen({ navigation }: Props) {
 
       <View style={styles.section}>
         <Pressable style={styles.row} onPress={() => navigation.navigate('EditProfile')}>
-          <Ionicons name="create-outline" size={22} color={colors.primary} />
+          <Ionicons name="create-outline" size={22} color={colors.primaryText} />
           <View style={styles.rowBody}>
             <Text style={styles.rowTitle}>Edit Profile</Text>
             <Text style={styles.rowSubtitle}>Name, birthday, vibe & preferences</Text>
@@ -372,14 +372,14 @@ export default function ProfileScreen({ navigation }: Props) {
           <Ionicons
             name={locationGranted ? 'location' : 'location-outline'}
             size={22}
-            color={locationGranted ? colors.like : colors.primary}
+            color={locationGranted ? colors.like : colors.primaryText}
           />
           <View style={styles.rowBody}>
             <Text style={styles.rowTitle}>Location</Text>
             <Text style={styles.rowSubtitle}>{locationStatus}</Text>
           </View>
           {locating ? (
-            <ActivityIndicator size="small" color={colors.primary} />
+            <ActivityIndicator size="small" color={colors.primaryText} />
           ) : (
             <Text style={styles.rowAction}>{locationGranted ? 'Update' : 'Enable'}</Text>
           )}
@@ -389,7 +389,7 @@ export default function ProfileScreen({ navigation }: Props) {
 
         {/* Appearance: System / Light / Dark, persisted across launches. */}
         <View style={styles.row}>
-          <Ionicons name="moon-outline" size={22} color={colors.primary} />
+          <Ionicons name="moon-outline" size={22} color={colors.primaryText} />
           <View style={styles.rowBody}>
             <Text style={styles.rowTitle}>Appearance</Text>
             <View style={styles.themeOptions}>
@@ -422,7 +422,7 @@ export default function ProfileScreen({ navigation }: Props) {
           accessibilityLabel="Hide swipe animations"
           accessibilityHint={swipeAnimationsSubtitle}
         >
-          <Ionicons name="sparkles-outline" size={22} color={colors.primary} />
+          <Ionicons name="sparkles-outline" size={22} color={colors.primaryText} />
           <View style={styles.rowBody}>
             <Text style={styles.rowTitle}>Hide swipe animations</Text>
             <Text style={styles.rowSubtitle}>{swipeAnimationsSubtitle}</Text>
@@ -435,7 +435,7 @@ export default function ProfileScreen({ navigation }: Props) {
         <View style={styles.divider} />
 
         <Pressable style={styles.row} onPress={() => rootNavigation.navigate('TutorialReplay')}>
-          <Ionicons name="play-circle-outline" size={22} color={colors.primary} />
+          <Ionicons name="play-circle-outline" size={22} color={colors.primaryText} />
           <View style={styles.rowBody}>
             <Text style={styles.rowTitle}>Replay tutorial</Text>
             <Text style={styles.rowSubtitle}>The quick tour of how BarHop works</Text>
@@ -451,7 +451,7 @@ export default function ProfileScreen({ navigation }: Props) {
           {tasteDoc.learning ? (
             <>
               <Pressable style={styles.row} onPress={handleResetTaste} accessibilityRole="button">
-                <Ionicons name="refresh-outline" size={22} color={colors.primary} />
+                <Ionicons name="refresh-outline" size={22} color={colors.primaryText} />
                 <View style={styles.rowBody}>
                   <Text style={styles.rowTitle}>Reset my taste</Text>
                   <Text style={styles.rowSubtitle}>{resetSubtitle}</Text>
@@ -471,7 +471,7 @@ export default function ProfileScreen({ navigation }: Props) {
             </>
           ) : (
             <Pressable style={styles.row} onPress={handleEnableLearning} accessibilityRole="button">
-              <Ionicons name="bulb-outline" size={22} color={colors.primary} />
+              <Ionicons name="bulb-outline" size={22} color={colors.primaryText} />
               <View style={styles.rowBody}>
                 <Text style={styles.rowTitle}>Turn learning back on</Text>
                 <Text style={styles.rowSubtitle}>{resetSubtitle}</Text>
@@ -484,7 +484,7 @@ export default function ProfileScreen({ navigation }: Props) {
             <>
               <View style={styles.divider} />
               <Pressable style={styles.row} onPress={handleStopLgbtqSync} accessibilityRole="button">
-                <Ionicons name="cloud-offline-outline" size={22} color={colors.primary} />
+                <Ionicons name="cloud-offline-outline" size={22} color={colors.primaryText} />
                 <View style={styles.rowBody}>
                   <Text style={styles.rowTitle}>Stop syncing LGBTQ+ signal</Text>
                   <Text style={styles.rowSubtitle}>Keep it on this phone only</Text>
@@ -500,7 +500,7 @@ export default function ProfileScreen({ navigation }: Props) {
             onPress={() => Linking.openURL(PRIVACY_URL)}
             accessibilityRole="link"
           >
-            <Ionicons name="shield-checkmark-outline" size={22} color={colors.primary} />
+            <Ionicons name="shield-checkmark-outline" size={22} color={colors.primaryText} />
             <View style={styles.rowBody}>
               <Text style={styles.rowTitle}>How BarHop uses your data</Text>
               <Text style={styles.rowSubtitle}>Privacy policy</Text>
@@ -529,7 +529,7 @@ export default function ProfileScreen({ navigation }: Props) {
                 Dev only — seeds 5 test cards (images, video, varied hours)
               </Text>
             </View>
-            {seeding ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+            {seeding ? <ActivityIndicator size="small" color={colors.primaryText} /> : null}
           </Pressable>
           <View style={styles.divider} />
           <Pressable style={styles.row} onPress={handleRemoveSamples} disabled={seeding}>
@@ -625,7 +625,7 @@ const createStyles = (colors: ThemeColors) =>
     rowBody: { flex: 1 },
     rowTitle: { color: colors.text, fontSize: 16, fontWeight: '600' },
     rowSubtitle: { color: colors.textMuted, fontSize: 13, marginTop: 3 },
-    rowAction: { color: colors.primary, fontSize: 14, fontWeight: '700' },
+    rowAction: { color: colors.primaryText, fontSize: 14, fontWeight: '700' },
     divider: { height: 1, backgroundColor: colors.border, marginLeft: 54 },
 
     themeOptions: { flexDirection: 'row', gap: 8, marginTop: 10 },

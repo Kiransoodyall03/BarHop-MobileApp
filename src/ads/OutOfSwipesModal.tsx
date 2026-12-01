@@ -157,9 +157,9 @@ function RewardedAdButton({ onEarned }: { onEarned: () => void }) {
       onPress={() => show()}
     >
       {!isLoaded && !error ? (
-        <ActivityIndicator size="small" color={colors.primary} />
+        <ActivityIndicator size="small" color={colors.primaryText} />
       ) : (
-        <Ionicons name="play-circle-outline" size={20} color={colors.primary} />
+        <Ionicons name="play-circle-outline" size={20} color={colors.primaryText} />
       )}
       <Text style={styles.watchText}>{label}</Text>
     </Pressable>
@@ -188,9 +188,9 @@ function SimulatedRewardedButton({ onEarned }: { onEarned: () => void }) {
       disabled={busy}
     >
       {busy ? (
-        <ActivityIndicator size="small" color={colors.primary} />
+        <ActivityIndicator size="small" color={colors.primaryText} />
       ) : (
-        <Ionicons name="play-circle-outline" size={20} color={colors.primary} />
+        <Ionicons name="play-circle-outline" size={20} color={colors.primaryText} />
       )}
       <Text style={styles.watchText}>
         Watch Ad for {SWIPES_PER_REWARD} Swipes{'\n'}
@@ -262,7 +262,7 @@ const createStyles = (colors: ThemeColors) =>
       paddingVertical: 15,
     },
     watchText: {
-      color: colors.primary,
+      color: colors.primaryText,
       fontSize: 16,
       fontWeight: '700',
       textAlign: 'center',

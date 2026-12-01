@@ -180,7 +180,7 @@ export default function AddFriendModal({
               ) : (
                 <Pressable style={styles.myCodeRow} onPress={handleShare} disabled={!myCode}>
                   <Text style={styles.myCodeText}>{myCode ?? '······'}</Text>
-                  <Ionicons name="share-outline" size={19} color={colors.primary} />
+                  <Ionicons name="share-outline" size={19} color={colors.primaryText} />
                 </Pressable>
               )}
 
@@ -287,5 +287,5 @@ const createStyles = (colors: ThemeColors) =>
 
     laterButton: { marginTop: 14, paddingVertical: 6 },
     laterText: { color: colors.textMuted, fontSize: 14, fontWeight: '600' },
-    doneText: { color: colors.primary, fontSize: 15, fontWeight: '700' },
+    doneText: { color: colors.primaryText, fontSize: 15, fontWeight: '700' },
   });

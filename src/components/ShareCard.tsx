@@ -19,27 +19,29 @@ export interface Colourway {
 
 const cw = (bg: string, ink: string, muted: string, a: string, b: string, dark: boolean): Colourway => ({ bg, ink, muted, a, b, dark });
 
-// Slides cycle through their palette. Free shares use 'neon'; Pro can pick the others.
+// Slides cycle through their palette, built only from the BarHop brand colours
+// (red-pink #EF1746 leads). Free shares use 'brand'; Pro can pick the others.
+// Every ink/bg pair is at least 4.5:1.
 export const CARD_THEMES = {
-  neon: [
-    cw('#0A0A0A', '#FFFFFF', '#D9D9D9', '#FF2D95', '#FF8A00', true),
-    cw('#FFE600', '#0A0A0A', '#2B2B2B', '#2F5BFF', '#00D9FF', false),
-    cw('#0A0A0A', '#FFFFFF', '#D9D9D9', '#00E0FF', '#7B3DFF', true),
-    cw('#FF2B1C', '#0A0A0A', '#2B0A06', '#2DF06E', '#078A36', false),
-    cw('#29B6FF', '#0A0A0A', '#0D2740', '#FF2D95', '#FFE600', false),
-    cw('#FF2D95', '#0A0A0A', '#3D0A24', '#FFE600', '#FF8A00', false),
+  brand: [
+    cw('#EF1746', '#000000', '#000000', '#FF994B', '#F37110', false),
+    cw('#000000', '#FFFFFF', '#B5B5B5', '#EF1746', '#FF4388', true),
+    cw('#F37110', '#000000', '#262626', '#EF1746', '#FCFCFC', false),
+    cw('#262626', '#FFFFFF', '#B9B9B9', '#2EB73E', '#3596BC', true),
+    cw('#3564BC', '#FFFFFF', '#EFEFEF', '#FF4388', '#FF994B', true),
+    cw('#2EB73E', '#000000', '#262626', '#3564BC', '#000000', false),
   ],
-  acid: [
-    cw('#0A0A0A', '#FFFFFF', '#D9D9D9', '#B6FF00', '#00FFB2', true),
-    cw('#B6FF00', '#0A0A0A', '#22330A', '#7B3DFF', '#FF2D95', false),
-    cw('#7B3DFF', '#FFFFFF', '#E6DAFF', '#B6FF00', '#00FFB2', true),
-    cw('#00FFB2', '#0A0A0A', '#063B2C', '#FF2D95', '#7B3DFF', false),
+  sunset: [
+    cw('#FF4388', '#000000', '#262626', '#F37110', '#FF994B', false),
+    cw('#000000', '#FFFFFF', '#B5B5B5', '#F37110', '#FF994B', true),
+    cw('#FF994B', '#000000', '#262626', '#EF1746', '#DF2C6C', false),
+    cw('#DF2C6C', '#000000', '#000000', '#FF994B', '#FCFCFC', false),
   ],
-  ice: [
-    cw('#05103A', '#FFFFFF', '#C9D6FF', '#00E0FF', '#FFFFFF', true),
-    cw('#E8F7FF', '#05103A', '#2A3B66', '#2F5BFF', '#00E0FF', false),
-    cw('#2F5BFF', '#FFFFFF', '#DCE6FF', '#00E0FF', '#E8F7FF', true),
-    cw('#00E0FF', '#05103A', '#06324A', '#2F5BFF', '#FFFFFF', false),
+  night: [
+    cw('#000000', '#FFFFFF', '#B5B5B5', '#3564BC', '#3596BC', true),
+    cw('#3596BC', '#000000', '#000000', '#3564BC', '#FCFCFC', false),
+    cw('#262626', '#FFFFFF', '#B9B9B9', '#2EB73E', '#1D9D3F', true),
+    cw('#1D9D3F', '#000000', '#000000', '#262626', '#2EB73E', false),
   ],
 } as const;
 export type CardThemeName = keyof typeof CARD_THEMES;

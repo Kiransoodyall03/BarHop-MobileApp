@@ -196,6 +196,6 @@ const createStyles = (colors: ThemeColors) =>
     okText: { color: colors.onPrimary, fontSize: 16, fontWeight: '700' },
     textButton: { marginTop: 14 },
     noText: { color: colors.textMuted, fontSize: 15, fontWeight: '600' },
-    linkText: { color: colors.primary, fontSize: 14, fontWeight: '600' },
+    linkText: { color: colors.primaryText, fontSize: 14, fontWeight: '600' },
     dim: { opacity: 0.7 },
   });

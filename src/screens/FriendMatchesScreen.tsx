@@ -126,7 +126,7 @@ export default function FriendMatchesScreen({ route }: Props) {
 
         {venues === null ? (
           <View style={styles.empty}>
-            <ActivityIndicator color={colors.primary} />
+            <ActivityIndicator color={colors.primaryText} />
           </View>
         ) : venues.length === 0 ? (
           <View style={styles.empty}>

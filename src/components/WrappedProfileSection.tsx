@@ -109,7 +109,7 @@ export default function WrappedProfileSection({ styles }: { styles: WrappedSecti
   );
   const switchRow = (title: string, subtitle: string, on: boolean, onPress: () => void) => (
     <Pressable style={styles.row} onPress={onPress} accessibilityRole="switch" accessibilityState={{ checked: on }} accessibilityLabel={title}>
-      <Ionicons name="notifications-outline" size={22} color={colors.primary} />
+      <Ionicons name="notifications-outline" size={22} color={colors.primaryText} />
       <View style={styles.rowBody}>
         <Text style={styles.rowTitle}>{title}</Text>
         <Text style={styles.rowSubtitle}>{subtitle}</Text>
@@ -132,7 +132,7 @@ export default function WrappedProfileSection({ styles }: { styles: WrappedSecti
       {rows.map((r) => (
         <React.Fragment key={r.id}>
           <Pressable style={styles.row} onPress={() => navigation.navigate('Story', r.params)} accessibilityRole="button">
-            <Ionicons name="sparkles" size={22} color={colors.primary} />
+            <Ionicons name="sparkles" size={22} color={colors.primaryText} />
             <View style={styles.rowBody}>
               <Text style={styles.rowTitle}>{r.title}</Text>
               <Text style={styles.rowSubtitle}>{r.subtitle}</Text>
@@ -157,7 +157,7 @@ export default function WrappedProfileSection({ styles }: { styles: WrappedSecti
       ) : null}
 
       <Pressable style={styles.row} onPress={onAutomatic} accessibilityRole="button">
-        <Ionicons name="location-outline" size={22} color={colors.primary} />
+        <Ionicons name="location-outline" size={22} color={colors.primaryText} />
         <View style={styles.rowBody}>
           <Text style={styles.rowTitle}>Automatic nights</Text>
           <Text style={styles.rowSubtitle}>{autoOn ? 'On: nights at bars are recorded for you' : 'Off: use Check in on the map'}</Text>
@@ -166,7 +166,7 @@ export default function WrappedProfileSection({ styles }: { styles: WrappedSecti
       </Pressable>
       <View style={styles.divider} />
       <Pressable style={styles.row} onPress={() => setHiddenOpen(true)} accessibilityRole="button">
-        <Ionicons name="eye-off-outline" size={22} color={colors.primary} />
+        <Ionicons name="eye-off-outline" size={22} color={colors.primaryText} />
         <View style={styles.rowBody}>
           <Text style={styles.rowTitle}>Hidden from recaps</Text>
           <Text style={styles.rowSubtitle}>{hidden.venues.length + hidden.nights.length} hidden</Text>
@@ -205,7 +205,7 @@ export default function WrappedProfileSection({ styles }: { styles: WrappedSecti
                 <View key={`${h.kind}:${h.key}`} style={local.item}>
                   <Text style={{ color: colors.text, flex: 1 }}>{h.label}</Text>
                   <Pressable onPress={() => unhide(h.kind, h.key)} hitSlop={8} accessibilityRole="button">
-                    <Text style={{ color: colors.primary, fontWeight: '700' }}>Unhide</Text>
+                    <Text style={{ color: colors.primaryText, fontWeight: '700' }}>Unhide</Text>
                   </Pressable>
                 </View>
               ))}

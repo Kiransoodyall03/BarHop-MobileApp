@@ -150,7 +150,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     titleWrap: { position: 'absolute', top: 76, left: 0, right: 0, alignItems: 'center' },
     // Dark scrim in both themes, as in MatchModal → the dark palette's amber.
-    title: { color: darkColors.primary, fontSize: 21, fontWeight: '900', letterSpacing: 0.5 },
+    title: { color: darkColors.primaryText, fontSize: 21, fontWeight: '900', letterSpacing: 0.5 },
     subtitleWrap: { position: 'absolute', top: 106, left: 0, right: 0, alignItems: 'center' },
     subtitle: { color: 'rgba(255, 255, 255, 0.85)', fontSize: 8.5 },
     // Spans x 26–190, y 128–278 — the "that's the spot" arrow aims at its right edge.

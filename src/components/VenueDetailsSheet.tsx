@@ -167,7 +167,7 @@ export default function VenueDetailsSheet({ venue, onClose, onLinkTap }: VenueDe
               {venue.autoCreated && claimUrl(venue.placeId) ? (
                 <View style={styles.claimCard}>
                   <View style={styles.claimHeaderRow}>
-                    <Ionicons name="sparkles-outline" size={16} color={colors.primary} />
+                    <Ionicons name="sparkles-outline" size={16} color={colors.primaryText} />
                     <Text style={styles.claimTitle}>This venue hasn’t been claimed</Text>
                   </View>
                   <Text style={styles.claimBody}>
@@ -223,7 +223,7 @@ export default function VenueDetailsSheet({ venue, onClose, onLinkTap }: VenueDe
               <Section title="Contact & Socials" styles={styles}>
                 {venue.phone ? (
                   <Pressable style={styles.linkRow} onPress={() => openLink('phone', `tel:${venue.phone}`)}>
-                    <Ionicons name="call-outline" size={18} color={colors.primary} />
+                    <Ionicons name="call-outline" size={18} color={colors.primaryText} />
                     <Text style={styles.linkText}>{venue.phone}</Text>
                   </Pressable>
                 ) : (
@@ -241,7 +241,7 @@ export default function VenueDetailsSheet({ venue, onClose, onLinkTap }: VenueDe
                       )
                     }
                   >
-                    <Ionicons name="globe-outline" size={18} color={colors.primary} />
+                    <Ionicons name="globe-outline" size={18} color={colors.primaryText} />
                     <Text style={styles.linkText}>
                       {venue.website.replace(/^https?:\/\//i, '')}
                     </Text>
@@ -255,7 +255,7 @@ export default function VenueDetailsSheet({ venue, onClose, onLinkTap }: VenueDe
                         openLink('instagram', socialUrl(socialLinks.instagram, 'https://instagram.com/'))
                       }
                     >
-                      <Ionicons name="logo-instagram" size={18} color={colors.primary} />
+                      <Ionicons name="logo-instagram" size={18} color={colors.primaryText} />
                       <Text style={styles.socialText}>Instagram</Text>
                     </Pressable>
                   ) : null}
@@ -266,7 +266,7 @@ export default function VenueDetailsSheet({ venue, onClose, onLinkTap }: VenueDe
                         openLink('tiktok', socialUrl(socialLinks.tiktok, 'https://tiktok.com/@'))
                       }
                     >
-                      <Ionicons name="logo-tiktok" size={18} color={colors.primary} />
+                      <Ionicons name="logo-tiktok" size={18} color={colors.primaryText} />
                       <Text style={styles.socialText}>TikTok</Text>
                     </Pressable>
                   ) : null}
@@ -277,7 +277,7 @@ export default function VenueDetailsSheet({ venue, onClose, onLinkTap }: VenueDe
                         openLink('facebook', socialUrl(socialLinks.facebook, 'https://facebook.com/'))
                       }
                     >
-                      <Ionicons name="logo-facebook" size={18} color={colors.primary} />
+                      <Ionicons name="logo-facebook" size={18} color={colors.primaryText} />
                       <Text style={styles.socialText}>Facebook</Text>
                     </Pressable>
                   ) : null}
@@ -311,7 +311,7 @@ export default function VenueDetailsSheet({ venue, onClose, onLinkTap }: VenueDe
 
               <Section title="Address" styles={styles}>
                 <View style={styles.linkRow}>
-                  <Ionicons name="location-outline" size={18} color={colors.primary} />
+                  <Ionicons name="location-outline" size={18} color={colors.primaryText} />
                   <Text style={styles.bodyText}>{venue.address || 'Address coming soon'}</Text>
                 </View>
               </Section>
@@ -371,7 +371,7 @@ const createStyles = (colors: ThemeColors) =>
     scrollContent: { paddingHorizontal: 24, paddingBottom: 40 },
 
     aboutLabel: {
-      color: colors.primary,
+      color: colors.primaryText,
       fontSize: 13,
       fontWeight: '800',
       letterSpacing: 1.5,

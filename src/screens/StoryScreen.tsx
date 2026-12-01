@@ -197,7 +197,7 @@ function CrewRow({ c, u, crew }: { c: Colourway; u: number; crew: CrewMember[] }
 
 const photoSlide = (p: CardPhoto): Slide => ({
   key: `photo:${p.memoryId}`,
-  art: 'corners',
+  art: 'neon',
   images: 2,
   render: (c, u, s) => (
     <>
@@ -211,7 +211,7 @@ const photoSlide = (p: CardPhoto): Slide => ({
 
 const bundleSlide = (photos: CardPhoto[]): Slide => ({
   key: 'bundle',
-  art: 'pixels',
+  art: 'coasters',
   images: photos.length,
   render: (c, u, s) => (
     <>
@@ -241,7 +241,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
   const slides: Slide[] = [
     {
       key: 'intro',
-      art: 'stairs',
+      art: 'spill',
       images: 0,
       render: (c, u) => (
         <Headline c={c} u={u} size={12} text={firstName ? `Hi ${firstName}` : 'Hi there'}
@@ -250,7 +250,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
     },
     {
       key: 'nights',
-      art: 'stairs',
+      art: 'fizz',
       images: 0,
       render: (c, u) => (
         <BigStat c={c} u={u} value={w.nights} before="You went out" after={annual ? `nights in ${label}` : `nights in ${label}`}
@@ -261,7 +261,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
   if (topVenue) {
     slides.push({
       key: 'top-venue',
-      art: 'pixels',
+      art: 'coasters',
       images: topVenue.photo ? 1 : 0,
       hide: { kind: 'venues', key: topVenue.venueKey, label: `Hide ${topVenue.name}` },
       render: (c, u, s) => (
@@ -278,7 +278,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
     });
     slides.push({
       key: 'venues',
-      art: 'bands',
+      art: 'route',
       images: w.topVenues.filter((v) => v.photo).length,
       render: (c, u, s) => (
         <Ranked c={c} u={u} settled={s} title="Your top spots"
@@ -290,7 +290,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
     top
       ? {
           key: 'top-photo',
-          art: 'corners',
+          art: 'neon',
           images: 2,
           render: (c, u, s) => (
             <>
@@ -303,7 +303,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
         }
       : {
           key: 'top-photo',
-          art: 'corners',
+          art: 'neon',
           images: 0,
           render: (c, u) => <Headline c={c} u={u} size={8} text="Your most-liked photo lands here" sub="Post a public photo at a venue next time you're out." />,
         },
@@ -311,7 +311,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
   if (w.crew.length) {
     slides.push({
       key: 'crew',
-      art: 'stairs',
+      art: 'skyline',
       images: 0,
       render: (c, u, s) => (
         <Ranked c={c} u={u} settled={s} title="Your crew"
@@ -321,7 +321,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
   }
   slides.push({
     key: 'deep',
-    art: 'pixels',
+    art: 'route',
     images: 0,
     locked: !isPro,
     render: (c, u, s) => (
@@ -337,7 +337,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
   if (w.persona) {
     slides.push({
       key: 'persona',
-      art: 'bands',
+      art: 'neon',
       images: 0,
       render: (c, u) => <Headline c={c} u={u} size={12} text={w.persona!} sub={`That was your ${label} on a night out.`} />,
     });
@@ -346,7 +346,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
     const p = w.percentiles;
     slides.push({
       key: 'pct',
-      art: 'stairs',
+      art: 'fizz',
       images: 0,
       render: (c, u) => (
         <Headline c={c} u={u} size={8.5} text={`You were in the top ${pct(p.nights)} of BarHoppers`}
@@ -356,13 +356,13 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
   }
   slides.push({
     key: 'outro',
-    art: 'corners',
+    art: 'skyline',
     images: 0,
     render: (c, u) => <Headline c={c} u={u} size={9.5} text="Thanks for going out with us" sub="See you out there. Here's your summary." />,
   });
   slides.push({
     key: 'summary',
-    art: 'bands',
+    art: 'spill',
     images: topVenue?.photo ? 1 : 0,
     final: true,
     render: (c, u, s) => (
@@ -471,7 +471,7 @@ export default function StoryScreen({ navigation, route }: Props) {
         const photo = night.photos[0];
         return setSlides([{
           key: 'night',
-          art: 'corners', // a busy card: keep the art in the corners, clear of the text
+          art: 'route',
           images: photo ? 2 : 0,
           hide: { kind: 'nights', key: id, label: 'Hide this night' },
           render: (c, u, s) => (

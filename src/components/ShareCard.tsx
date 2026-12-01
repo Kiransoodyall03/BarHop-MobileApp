@@ -1,11 +1,11 @@
 // The one 9:16 frame every share uses (MEMORY_MAP_WRAPPED_PLAN.md, step 15):
 // photo, bundle, morning-after card and every Wrapped slide. Full-bleed neon,
-// one colourway per slide, with geometric edge art drawn in SVG. Never put a
+// one colourway per slide, with BarHop's own background art drawn in SVG. Never put a
 // MapView inside: view-shot can't capture maps on Android.
-import React, { forwardRef, useMemo } from 'react';
+import React, { forwardRef } from 'react';
 import { Image, StyleSheet, Text, View, type ImageStyle, type StyleProp } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
-import Svg, { Rect } from 'react-native-svg';
+import Animated, { FadeIn, FadeInDown, FadeInLeft, FadeInRight, FadeInUp } from 'react-native-reanimated';
+import Svg, { Circle, Ellipse, Path, Rect } from 'react-native-svg';
 import QRCode from 'react-native-qrcode-svg';
 import BarHopLogo from './BarHopLogo';
 import { PLAY_STORE_URL } from '../utils/links';
@@ -53,7 +53,7 @@ export function colourwayFor(theme: CardThemeName, slideIndex: number): Colourwa
   return list[((slideIndex % list.length) + list.length) % list.length];
 }
 
-export type ArtVariant = 'stairs' | 'pixels' | 'bands' | 'corners';
+export type ArtVariant = 'route' | 'spill' | 'fizz' | 'neon' | 'coasters' | 'skyline';
 
 export const CARD_WIDTH = 1080;
 export const CARD_HEIGHT = 1920;
@@ -73,9 +73,7 @@ const ShareCard = forwardRef<View, ShareCardProps>(function ShareCard({ colourwa
   const unit = width / 100; // layout in percent of the card's width, so the capture scales cleanly
   return (
     <View ref={ref} collapsable={false} style={[styles.card, { width, height, backgroundColor: c.bg }]}>
-      <Animated.View entering={FadeIn.duration(700)} style={StyleSheet.absoluteFill} pointerEvents="none">
-        <EdgeArt variant={art} c={c} width={width} height={height} />
-      </Animated.View>
+      <EdgeArt variant={art} c={c} width={width} height={height} />
       <View style={[styles.content, { paddingHorizontal: unit * 9, paddingTop: unit * 20, paddingBottom: unit * 5 }]}>
         {children(c, unit)}
       </View>
@@ -101,64 +99,167 @@ const ShareCard = forwardRef<View, ShareCardProps>(function ShareCard({ colourwa
 });
 export default ShareCard;
 
-/**
- * Geometric edge art: stepped blocks that frame the content without touching
- * it. Four variants so consecutive slides look different. Pure SVG rectangles.
- */
-function EdgeArt({ variant, c, width: w, height: h }: { variant: ArtVariant; c: Colourway; width: number; height: number }) {
-  const rects = useMemo(() => {
-    // Solid colours only: faded bars mix into grey on the bright backgrounds.
-    // Every variant keeps to the outer ~20% so text in the middle stays clear.
-    const out: { x: number; y: number; w: number; h: number; fill: string }[] = [];
-    const step = w / 16;
-    if (variant === 'stairs') {
-      // Two diagonal staircases, top-right and bottom-left, built from offset bars.
-      for (let i = 0; i < 6; i++) {
-        const len = w * (0.5 - i * 0.07);
-        out.push({ x: w - len, y: i * step, w: len, h: step, fill: i % 2 ? c.b : c.a });
-        out.push({ x: 0, y: h - (i + 1) * step, w: len, h: step, fill: i % 2 ? c.a : c.b });
-      }
-    } else if (variant === 'pixels') {
-      // Pixel columns down both sides that narrow towards the middle.
-      const rows = Math.ceil(h / step);
-      for (let r = 0; r < rows; r++) {
-        const dist = Math.abs(r - rows / 2) / (rows / 2); // 0 at the middle, 1 at the ends
-        const cols = Math.max(1, Math.round(1 + dist * 2.5));
-        for (let k = 0; k < cols; k++) {
-          const fill = (r + k) % 2 ? c.a : c.b;
-          out.push({ x: k * step, y: r * step, w: step, h: step, fill });
-          out.push({ x: w - (k + 1) * step, y: r * step, w: step, h: step, fill });
-        }
-      }
-    } else if (variant === 'bands') {
-      // Zigzag bands across the top and bottom edges.
-      for (let band = 0; band < 2; band++) {
-        for (let k = 0; k < 16; k++) {
-          const lift = (k % 4) * step * 0.4 + band * step;
-          const fill = band % 2 ? c.b : c.a;
-          out.push({ x: k * step, y: lift, w: step + 1, h: step, fill });
-          out.push({ x: k * step, y: h - lift - step, w: step + 1, h: step, fill });
-        }
-      }
-    } else {
-      // Nested blocks stepping out of all four corners.
-      for (let i = 0; i < 4; i++) {
-        const s = step * (3.2 - i * 0.7);
-        const fill = i % 2 ? c.b : c.a;
-        out.push({ x: 0, y: 0, w: s * 1.5, h: s, fill });
-        out.push({ x: w - s * 1.5, y: 0, w: s * 1.5, h: s, fill });
-        out.push({ x: 0, y: h - s, w: s * 1.5, h: s, fill });
-        out.push({ x: w - s * 1.5, y: h - s, w: s * 1.5, h: s, fill });
-      }
+// ── Background art ────────────────────────────────────────────────────────
+// Six BarHop-own looks, drawn on a 110 x 196 grid (the card's 9:16). Keep-out
+// zones on that grid: the text sits in x 10-100 below y 22 and above y 160,
+// and the footer chip covers x 10-100, y 163-192. So the art lives in the top
+// band, the side margins and the bottom corners. Solid colours only: faded
+// shapes mix into grey on the bright backgrounds.
+const GRID_W = 110;
+const GRID_H = 196;
+
+type Layer = { top: React.ReactNode; bottom: React.ReactNode };
+type Enter = { top: EntryAnim; bottom: EntryAnim };
+type EntryAnim = React.ComponentProps<typeof Animated.View>['entering'];
+
+// Light motion, once, as the slide opens. The shared image is the still frame.
+// (FadeInUp starts above and settles down; FadeInDown starts below and rises.)
+const ENTER: Record<ArtVariant, Enter> = {
+  route: { top: FadeInLeft.duration(900), bottom: FadeInRight.duration(900).delay(200) },
+  spill: { top: FadeInUp.duration(1000), bottom: FadeIn.duration(700).delay(500) },
+  fizz: { top: FadeIn.duration(700).delay(600), bottom: FadeInDown.duration(1400) },
+  neon: { top: FadeIn.duration(1100), bottom: FadeIn.duration(1100).delay(300) },
+  coasters: { top: FadeInLeft.duration(800), bottom: FadeInRight.duration(800).delay(150) },
+  skyline: { top: FadeIn.duration(900).delay(500), bottom: FadeInDown.duration(1100) },
+};
+
+function artLayers(variant: ArtVariant, c: Colourway): Layer {
+  const ink = c.ink;
+  const pin = (x: number, y: number, fill: string) => <Circle key={`p${x},${y}`} cx={x} cy={y} r={4.6} fill={fill} stroke={ink} strokeWidth={1.8} />;
+  const dots = { fill: 'none', stroke: ink, strokeWidth: 2.4, strokeDasharray: '0.1 5', strokeLinecap: 'round' as const };
+  const tube = { fill: 'none', strokeWidth: 3, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+
+  switch (variant) {
+    case 'route': // a bar crawl: dotted hops between venue pins
+      return {
+        top: (
+          <>
+            <Path d="M8 12 Q31 0 54 12 T100 14 Q108 26 104 40" {...dots} />
+            {[pin(8, 12, c.a), pin(54, 12, c.b), pin(100, 14, c.a), pin(104, 40, c.b)]}
+          </>
+        ),
+        bottom: (
+          <>
+            <Path d="M5 150 Q0 172 12 188 T60 192 T104 184" {...dots} />
+            {[pin(5, 150, c.a), pin(104, 184, c.b)]}
+          </>
+        ),
+      };
+    case 'spill': { // drips running down from the top, a puddle at the bottom (the logo's spill)
+      const drips: [number, number, number][] = [[6, 44, 3.2], [22, 20, 3], [40, 15, 2.5], [62, 19, 3], [84, 14, 2.5], [104, 36, 3.4]];
+      return {
+        top: (
+          <>
+            <Rect x={0} y={0} width={GRID_W} height={10} fill={c.a} />
+            {drips.map(([x, len, r]) => (
+              <Path key={x} d={`M${x - r} 9 V${len} a${r} ${r} 0 0 0 ${2 * r} 0 V9 Z`} fill={c.a} />
+            ))}
+            <Ellipse cx={6} cy={53} rx={2.2} ry={3} fill={c.a} />
+            <Ellipse cx={104} cy={46} rx={2.4} ry={3.2} fill={c.a} />
+          </>
+        ),
+        bottom: (
+          <>
+            <Path d="M0 196 V186 Q14 179 28 186 T56 186 T84 186 T110 183 V196 Z" fill={c.b} />
+            <Circle cx={7} cy={175} r={2.2} fill={c.b} />
+            <Circle cx={103} cy={172} r={2.6} fill={c.b} />
+          </>
+        ),
+      };
     }
-    return out;
-  }, [variant, c, w, h]);
+    case 'fizz': { // bubbles climbing the side margins, fizz along the top
+      const ring = (x: number, y: number, r: number) => <Circle key={`${x},${y}`} cx={x} cy={y} r={r} fill="none" stroke={ink} strokeWidth={Math.min(2.2, r * 0.6)} />;
+      return {
+        top: (
+          <>
+            {[[16, 8, 2], [30, 15, 1.4], [48, 6, 2.4], [66, 13, 1.6], [82, 7, 2], [97, 14, 3.2]].map(([x, y, r]) => ring(x, y, r))}
+          </>
+        ),
+        bottom: (
+          <>
+            <Circle cx={14} cy={194} r={10} fill={c.a} />
+            <Circle cx={97} cy={193} r={11} fill={c.b} />
+            {[[6, 184, 4.5], [4, 170, 3], [7, 157, 2.4], [5, 143, 2], [6, 127, 1.6], [4, 112, 1.2],
+              [104, 180, 4.8], [106, 165, 3], [103, 151, 2.4], [106, 136, 2], [104, 119, 1.5], [105, 104, 1.2]].map(([x, y, r]) => ring(x, y, r))}
+          </>
+        ),
+      };
+    }
+    case 'neon': // neon-tube doodles: a squiggle, a cocktail glass, sparkles
+      return {
+        top: (
+          <>
+            <Path d="M6 14 q6 -8 12 0 t12 0 t12 0" stroke={c.a} {...tube} />
+            <Path d="M84 6 h20 l-10 11 z M94 17 v8 m-5 0 h10" stroke={c.b} {...tube} />
+            <Circle cx={99} cy={9} r={1.6} fill={ink} />
+            <Path d="M5 96 v8 M1 100 h8" stroke={c.b} {...tube} />
+            <Path d="M104 66 a4 4 0 1 1 0 8" stroke={c.a} {...tube} />
+          </>
+        ),
+        bottom: (
+          <>
+            <Path d="M1 196 a10 10 0 0 1 20 0" stroke={c.b} {...tube} />
+            <Path d="M84 193 l5 -6 l5 6 l5 -6 l5 6" stroke={c.a} {...tube} />
+            <Path d="M105 140 v8 M101 144 h8" stroke={ink} {...tube} />
+          </>
+        ),
+      };
+    case 'coasters': // stacked coasters with printed rings, cut off by the edges
+      return {
+        top: (
+          <>
+            <Circle cx={4} cy={8} r={22} fill={c.a} />
+            <Circle cx={4} cy={8} r={15} fill="none" stroke={ink} strokeWidth={1.8} />
+            <Circle cx={4} cy={8} r={8} fill="none" stroke={ink} strokeWidth={1.8} />
+            <Circle cx={102} cy={4} r={10} fill={c.b} />
+            <Circle cx={102} cy={4} r={5.5} fill="none" stroke={ink} strokeWidth={1.6} />
+          </>
+        ),
+        bottom: (
+          <>
+            <Circle cx={2} cy={182} r={10} fill={c.a} />
+            <Circle cx={84} cy={200} r={13} fill={ink} />
+            <Circle cx={106} cy={188} r={24} fill={c.b} />
+            <Circle cx={106} cy={188} r={16} fill="none" stroke={ink} strokeWidth={1.8} />
+          </>
+        ),
+      };
+    case 'skyline': { // night city: stars and a moon above, towers framing the sides
+      const windows = [[2, 136], [5.5, 136], [2, 146], [5.5, 152], [2, 160], [103, 148], [106.5, 148], [103, 158], [106.5, 166], [103, 176]];
+      return {
+        top: (
+          <>
+            {[[14, 8, 1.4], [30, 17, 1.1], [48, 6, 1.6], [70, 14, 1.2], [80, 5, 1.1], [6, 60, 1.1], [104, 84, 1.2]].map(([x, y, r]) => (
+              <Circle key={`${x},${y}`} cx={x} cy={y} r={r} fill={ink} />
+            ))}
+            <Circle cx={98} cy={14} r={7} fill={c.a} />
+            <Circle cx={101.5} cy={11.5} r={5.6} fill={c.bg} />
+          </>
+        ),
+        bottom: (
+          <>
+            <Path d="M0 196 V128 H4 V118 H5 V128 H9 V168 H18 V160 H28 V172 H40 V164 H52 V170 H64 V158 H76 V168 H88 V162 H100 V140 H110 V196 Z" fill={c.a} />
+            {windows.map(([x, y]) => <Rect key={`${x},${y}`} x={x} y={y} width={1.8} height={2.4} fill={c.b} />)}
+          </>
+        ),
+      };
+    }
+  }
+}
+
+function EdgeArt({ variant, c, width: w, height: h }: { variant: ArtVariant; c: Colourway; width: number; height: number }) {
+  const { top, bottom } = artLayers(variant, c);
+  const enter = ENTER[variant];
   return (
-    <Svg width={w} height={h}>
-      {rects.map((r, i) => (
-        <Rect key={i} x={r.x} y={r.y} width={r.w} height={r.h} fill={r.fill} />
+    <>
+      {([['top', top], ['bottom', bottom]] as const).map(([part, shapes]) => (
+        <Animated.View key={part} entering={enter[part]} style={StyleSheet.absoluteFill} pointerEvents="none">
+          <Svg width={w} height={h} viewBox={`0 0 ${GRID_W} ${GRID_H}`} preserveAspectRatio="none">
+            {shapes}
+          </Svg>
+        </Animated.View>
       ))}
-    </Svg>
+    </>
   );
 }
 

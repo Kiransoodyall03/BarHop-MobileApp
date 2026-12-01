@@ -53,8 +53,8 @@ interface Slide {
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const periodLabel = (p: string) => (p.length === 4 ? p : MONTHS[Number(p.slice(5, 7)) - 1]);
-const nightLabel = (nightKey: string) =>
-  new Date(`${nightKey}T12:00:00Z`).toLocaleDateString('en-ZA', { weekday: 'long', day: 'numeric', month: 'long' });
+const nightLabel = (nightKey: string, short = false) =>
+  new Date(`${nightKey}T12:00:00Z`).toLocaleDateString('en-ZA', short ? { weekday: 'short', day: 'numeric', month: 'short' } : { weekday: 'long', day: 'numeric', month: 'long' });
 const initialsOf = (name: string) => name.split(' ').map((p) => p[0]).filter(Boolean).slice(0, 2).join('').toUpperCase();
 const pct = (v: number) => `${Math.max(1, Math.round((1 - v) * 100))}%`; // share above you = "top X%"
 
@@ -206,7 +206,7 @@ function SwipePhotos({ c, u, photos, settled }: { c: Colourway; u: number; photo
       </ScrollView>
       <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: u * 2.5 }}>
         <Text style={{ flex: 1, color: c.ink, fontSize: u * 3.6, fontWeight: '800' }} numberOfLines={1}>
-          {`${shown.venueName} · ${nightLabel(shown.nightKey)}`}
+          {`${shown.venueName} · ${nightLabel(shown.nightKey, true)}`}
         </Text>
         {photos.length > 1
           ? photos.map((p, i) => (
@@ -385,7 +385,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, pages: PhotoPages, 
       </>
     ),
   });
-  if (pages.solo.length) slides.push(swipePage('me-photos', 'coasters', `Just you, out in ${label}`, pages.solo));
+  if (pages.solo.length) slides.push(swipePage('me-photos', 'route', `Just you, out in ${label}`, pages.solo));
   if (pages.crew.length) slides.push(swipePage('crew-photos', 'fizz', 'You and the crew', pages.crew));
   if (pages.collage.length) {
     slides.push({

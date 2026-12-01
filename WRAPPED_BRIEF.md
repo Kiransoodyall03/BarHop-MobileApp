@@ -25,7 +25,7 @@ Recaps of a user's nights out, delivered in three layers, to keep people using t
    - Annual push plus an early-December teaser.
    - A profile badge until the recap is viewed.
    - Each push can be turned off.
-6. **Pro.** Every layer is free and shareable. Pro adds deeper stats, custom card themes and watermark-free shares. Free shares carry the BarHop brand.
+6. **Pro.** Every layer is free and shareable. Pro adds deeper stats, custom card themes and a footer-free view in the app. Every share carries the BarHop brand and QR code, Pro included (changed 2026-12-01).
 7. **Privacy.**
    - Wrapped is private until the owner shares it.
    - The crew slide names only mutual friends, showing name and avatar only, never their stats.

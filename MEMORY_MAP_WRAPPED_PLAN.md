@@ -96,7 +96,7 @@
   - Why: cents per month at today's scale, and one place for the maths.
 - **(g) Cards.** One 9:16 `ShareCard` renders the single photo, the bundle collage, the morning-after card and every Wrapped slide.
   - It is always shown on screen, then captured at 1080x1920.
-  - Free shares carry the BarHop footer. Pro adds a theme picker, a switch to remove the watermark and the deep-stats slide, all gated on `isPro`. No new `TierLimits` keys: those hold caps and rule mirrors.
+  - Every shared image carries the BarHop + QR footer, whatever the tier; in the app the footer shows only for free accounts (decided 2026-12-01). Pro adds a theme picker and the deep-stats slide, both gated on `isPro`. No new `TierLimits` keys: those hold caps and rule mirrors.
   - Why: one renderer and one share path. Capturing an off-screen view is unverified.
 - **(h) Hide** is stored as `users/{uid}.recapHidden {venues[], nights[]}`, written by the owner. It is honoured in:
   - the fence candidates: a hidden venue gets no fence and no automatic visits, but stays listed, so Check in and posting still work there;
@@ -260,7 +260,7 @@ The build splits into two slices that share almost no files, so two developers c
       - the morning-after card is one slide;
       - month and year, in order: nights, top venues, top photo (an empty state when null), crew, deep stats (free users see a locked slide that opens `ProUpsellModal`), then for the year the persona and percentiles (percentiles hidden when null), and a summary.
     - **Private photos, and other people's photos, never appear on a card.**
-    - Pro controls on this screen: the theme picker and the watermark switch, gated on `isPro`. Free users who tap them get `ProUpsellModal`. `PRO_FEATURES` (`PaywallScreen`) gets one line: "Wrapped deep stats, card themes, no watermark".
+    - Pro controls on this screen: the theme picker, gated on `isPro`. Free users who tap it get `ProUpsellModal`. Pro also sees the cards without the footer in the app; a share puts it back for the capture. `PRO_FEATURES` (`PaywallScreen`) gets one line: "Wrapped deep stats and card themes".
 
 ### E. Wrapped
 17. **Morning-after card** (`src/services/recapService.ts`, opened by `StoryScreen` kind `night`):
@@ -500,7 +500,7 @@ Goal: plan lines follow streets and leg labels show real travel times. Today's d
 - **QR:** two devices link and see each other's non-private photos from that night; a second scan of the same QR fails; Unlink ends access.
 - **Push:** the Android test phone gets an `expoPushToken`, and a forced `publishWrapped` push arrives.
 - **Wrapped:** the seeded offline checks pass; the DEV preview renders every monthly and annual slide, and each one shares; after deploy, `forceWrapped.js` for the month of the device tests (push off) renders on the test account.
-- **Shares:** a photo, a collage, the morning-after card and a Wrapped slide each reach WhatsApp and an Instagram Story through the share sheet. The free version shows the logo and "Get BarHop on Google Play", and Pro can turn it off.
+- **Shares:** a photo, a collage, the morning-after card and a Wrapped slide each reach WhatsApp and an Instagram Story through the share sheet. The free version shows the logo and "Get BarHop on Google Play", and Pro shares keep it too, while the Pro in-app view hides it.
 - **Road routes:** see F, Manual check, including the Show driving routes toggle.
 - **Rules:** after each deploy, check the live ruleset in the Firebase console.
 
@@ -560,7 +560,7 @@ Goal: plan lines follow streets and leg labels show real travel times. Today's d
 | 5 Morning-after push about 11:00, only after a visit | (e), Notifications |
 | 5 Monthly push on the 1st; annual plus early-December teaser | (e), (f), Notifications |
 | 5 Profile badge until viewed; each push can be turned off | (e), step 19 |
-| 6 Free and shareable; Pro deep stats, themes, no watermark | (g), step 16 |
+| 6 Free and shareable; Pro deep stats, themes, no footer in the app (shares always keep it) | (g), step 16 |
 | 7 Private until shared; friends can't browse it | `wrapped` rule, step 16 |
 | 7 Crew = mutual friends, name and avatar only | (d), `buildWrapped`, step 20 |
 | 7 Hide any venue or night | (h), step 20 |

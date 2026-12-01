@@ -526,7 +526,8 @@ export default function StoryScreen({ navigation, route }: Props) {
   const [settled, setSettled] = useState<Record<string, number>>({});
   const [entered, setEntered] = useState(false);
   const [theme, setTheme] = useState<CardThemeName>('brand');
-  const [watermark, setWatermark] = useState(true);
+  // Free accounts always see the BarHop + QR footer; Pro doesn't, except in the shared image.
+  const [capturing, setCapturing] = useState(false);
   const [upsell, setUpsell] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [zoomUri, setZoomUri] = useState<string | null>(null);
@@ -642,13 +643,18 @@ export default function StoryScreen({ navigation, route }: Props) {
   async function share() {
     if (!slide || !cardRef.current) return;
     setSharing(true);
+    setCapturing(true);
     try {
+      // Every share carries the footer, whatever the tier: show it, let it paint, then capture.
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const uri = await captureRef(cardRef, { format: 'png', width: CARD_WIDTH, height: CARD_HEIGHT, result: 'tmpfile' });
+      setCapturing(false);
       await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: 'Share to WhatsApp or Instagram' });
     } catch (error) {
       console.warn('[StoryScreen] share failed:', error);
       Alert.alert("Couldn't share", 'Try again in a moment.');
     } finally {
+      setCapturing(false);
       setSharing(false);
     }
   }
@@ -711,7 +717,7 @@ export default function StoryScreen({ navigation, route }: Props) {
           <ZoomContext.Provider value={setZoomUri}>
           <HoldContext.Provider value={holdSlide}>
           {/* key remounts the card, so every slide replays its entrance motion. */}
-          <ShareCard key={`${slide.key}:${activeTheme}`} ref={cardRef} colourway={c} art={slide.art} watermark={!isPro || watermark} width={cardW}>
+          <ShareCard key={`${slide.key}:${activeTheme}`} ref={cardRef} colourway={c} art={slide.art} watermark={!isPro || capturing} width={cardW}>
             {(cc, u) =>
               slide.locked ? (
                 <View style={{ alignItems: 'center' }}>
@@ -740,13 +746,6 @@ export default function StoryScreen({ navigation, route }: Props) {
               hitSlop={8} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={`Change colours${isPro ? '' : ', Pro'}`}
             >
               <Ionicons name="color-palette-outline" size={22} color="#FFFFFF" />
-            </Pressable>
-            <Pressable
-              onPress={proOnly(() => setWatermark((v) => !v))}
-              hitSlop={8} style={styles.iconButton} accessibilityRole="switch" accessibilityState={{ checked: !isPro || watermark }}
-              accessibilityLabel={`BarHop watermark${isPro ? '' : ', Pro'}`}
-            >
-              <Ionicons name={!isPro || watermark ? 'water' : 'water-outline'} size={22} color="#FFFFFF" />
             </Pressable>
           </View>
           <Pressable
@@ -786,7 +785,7 @@ export default function StoryScreen({ navigation, route }: Props) {
       <ProUpsellModal
         visible={upsell}
         title="Make your cards yours"
-        message="Pro adds Wrapped deep stats, more colour sets and shares without the watermark."
+        message="Pro adds Wrapped deep stats, more colour sets and a clean view without the BarHop footer."
         onClose={() => setUpsell(false)}
         source="story"
       />

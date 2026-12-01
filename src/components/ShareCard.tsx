@@ -61,7 +61,7 @@ export const CARD_HEIGHT = 1920;
 export interface ShareCardProps {
   colourway: Colourway;
   art: ArtVariant;
-  /** False only for Pro users who switched the watermark off. */
+  /** The BarHop + QR footer. Hidden on screen for Pro; every shared image shows it. */
   watermark: boolean;
   /** On-screen width; the capture always renders at 1080x1920. */
   width: number;
@@ -77,9 +77,14 @@ const ShareCard = forwardRef<View, ShareCardProps>(function ShareCard({ colourwa
       <View style={[styles.content, { paddingHorizontal: unit * 9, paddingTop: unit * 20, paddingBottom: unit * 5 }]}>
         {children(c, unit)}
       </View>
-      {watermark ? (
-        // A chip in the slide's own colour, so the footer reads even where it sits on the art.
-        <View style={[styles.footer, { marginBottom: unit * 4, backgroundColor: c.bg, borderRadius: unit * 3, paddingHorizontal: unit * 3, paddingVertical: unit * 2 }]}>
+      {/* A chip in the slide's own colour, so the footer reads even where it sits on the art.
+          Always laid out, only made invisible, so the slide doesn't jump when a share shows it. */}
+      <View
+        style={[styles.footer, { opacity: watermark ? 1 : 0, marginBottom: unit * 4, backgroundColor: c.bg, borderRadius: unit * 3, paddingHorizontal: unit * 3, paddingVertical: unit * 2 }]}
+        pointerEvents="none"
+        accessibilityElementsHidden={!watermark}
+        importantForAccessibility={watermark ? 'auto' : 'no-hide-descendants'}
+      >
           {/* Black on a white tile whatever the slide colour: scanners need the contrast.
               ecl L keeps the code at 29 squares; 18% of the card gives ~6.7px per
               square in the 1080px share, and the padding is the white quiet zone. */}
@@ -92,8 +97,7 @@ const ShareCard = forwardRef<View, ShareCardProps>(function ShareCard({ colourwa
               Scan to get BarHop on Google Play
             </Text>
           </View>
-        </View>
-      ) : null}
+      </View>
     </View>
   );
 });

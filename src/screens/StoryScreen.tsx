@@ -195,7 +195,8 @@ function SwipePhotos({ c, u, photos, settled }: { c: Colourway; u: number; photo
         snapToInterval={w + gap}
         decelerationRate="fast"
         onScrollBeginDrag={hold}
-        onMomentumScrollEnd={(e) => setPage(Math.round(e.nativeEvent.contentOffset.x / (w + gap)))}
+        scrollEventThrottle={32}
+        onScroll={(e) => setPage(Math.min(photos.length - 1, Math.max(0, Math.round(e.nativeEvent.contentOffset.x / (w + gap)))))}
         contentContainerStyle={photos.length > 1 ? { paddingRight: lane - w - gap } : { width: lane, justifyContent: 'center' }}
       >
         {photos.map((p, i) => (

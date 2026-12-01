@@ -519,7 +519,11 @@ function sampleWrapped(annual: boolean): WrappedDoc {
 
 // DEV only: the app icon stands in for every photo, so the photo slides can be previewed offline.
 function samplePhotos(): CardPhoto[] {
-  const uri = Image.resolveAssetSource(require('../../assets/icon.png')).uri;
+  // A bundled image is a module id on a phone and a URL (or {uri}) on web, where resolveAssetSource doesn't exist.
+  const asset: unknown = require('../../assets/icon.png');
+  const uri = typeof asset === 'string' ? asset
+    : asset && typeof asset === 'object' && 'uri' in asset ? String((asset as { uri: string }).uri)
+    : Image.resolveAssetSource?.(asset as number)?.uri ?? '';
   const people: (CardPhoto['people'])[] = ['solo', 'solo', 'solo', 'crew', 'crew', undefined];
   return people.map((p, i) => ({
     memoryId: `sample${i}`, backUrl: uri, frontUrl: uri, venueKey: 'a', venueName: 'Hallmark House',

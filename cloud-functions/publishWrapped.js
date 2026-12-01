@@ -203,6 +203,27 @@ function buildWrapped({period, annual, visits, memories, hiddenByUid, friendship
   return out;
 }
 
+// venueKey -> one photo URL. A claimed venue's own image wins over its Foursquare stub photo.
+function venuePhotoMap(districtSnapshots, creatorVenues) {
+  const map = new Map();
+  for (const snap of districtSnapshots) {
+    for (const s of snap.venues || []) if (s.placeId && s.photoUrl) map.set(s.placeId, s.photoUrl);
+  }
+  for (const v of creatorVenues) {
+    const image = (v.images || []).find((u) => typeof u === "string" && u.length > 0);
+    if (image) map.set(v.placeId || v.id, image);
+  }
+  return map;
+}
+
+// Adds photo (or null, for a coloured initial tile) to every top venue, in place.
+function withVenuePhotos(docs, photos) {
+  for (const d of Object.values(docs)) {
+    d.topVenues = d.topVenues.map((v) => ({...v, photo: photos.get(v.venueKey) || null}));
+  }
+  return docs;
+}
+
 function pushMessage(period, teaser) {
   if (period.length === 4) {
     return {title: `Your ${period} Wrapped is here`, body: "Your year in nightlife, ready to share.", data: {type: "year", period}};
@@ -249,6 +270,14 @@ async function runWrapped(db, period, {push = false, teaser = false} = {}) {
   for (const s of friendSnaps) if (s.exists) friendships[s.id] = s.data();
 
   const docs = buildWrapped({period, annual, visits, memories, hiddenByUid, friendships});
+  if (Object.keys(docs).length) {
+    // One read per district snapshot plus the published Creator venues: about a dozen reads per run.
+    const [districts, published] = await Promise.all([
+      db.collection("districtVenues").get(),
+      db.collection("venues").where("published", "==", true).get(),
+    ]);
+    withVenuePhotos(docs, venuePhotoMap(districts.docs.map((d) => d.data()), published.docs.map((d) => ({id: d.id, ...d.data()}))));
+  }
   const writer = db.bulkWriter();
   // A user who dropped below MIN_NIGHTS (say, by hiding a night) loses the old doc, or it would keep that night.
   for (const uid of uids) {
@@ -286,4 +315,4 @@ async function runWrapped(db, period, {push = false, teaser = false} = {}) {
 }
 
 exports.runWrapped = runWrapped;
-exports._pure = {periodsFor, nightRange, buildWrapped, percentileRank, personaOf, pushMessage};
+exports._pure = {periodsFor, nightRange, buildWrapped, percentileRank, personaOf, pushMessage, venuePhotoMap, withVenuePhotos};

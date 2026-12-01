@@ -1,14 +1,17 @@
-// Full-screen tap-through cards (MEMORY_MAP_WRAPPED_PLAN.md, steps 16, 17, 20).
+// Full-screen tap-through story (MEMORY_MAP_WRAPPED_PLAN.md, steps 16, 17, 20).
 // Params are contract 2: slice B opens it with kind 'photo' or 'bundle' only.
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Switch, Text, View, useWindowDimensions } from 'react-native';
+// Design: one bold colourway per slide, huge type, geometric edge art, light
+// entrance motion, auto-advance. Each slide is one shareable 9:16 card.
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
+import Animated, { FadeInDown, ZoomIn, cancelAnimation, useAnimatedStyle, useSharedValue, withTiming, Easing } from 'react-native-reanimated';
 import { captureRef } from 'react-native-view-shot';
 import * as Sharing from 'expo-sharing';
 import type { RootStackParamList } from '../navigation/AppNavigator';
-import ShareCard, { CARD_HEIGHT, CARD_THEMES, CARD_WIDTH, CardImage, type CardTheme, type CardThemeName } from '../components/ShareCard';
+import ShareCard, { CARD_HEIGHT, CARD_THEMES, CARD_WIDTH, CardImage, colourwayFor, type ArtVariant, type CardThemeName, type Colourway } from '../components/ShareCard';
 import Avatar from '../components/Avatar';
 import ProUpsellModal from '../components/ProUpsellModal';
 import { useAuth } from '../context/AuthContext';
@@ -26,54 +29,101 @@ import {
   type CrewMember,
   type WrappedDoc,
 } from '../services/recapService';
-import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-import type { ThemeColors } from '../theme/colors';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Story'>;
 
+const SLIDE_MS = 6500; // auto-advance; a tap skips
+const ENTRANCE_MS = 1300; // Share waits for the entrance motion, so the image is the finished frame
+
 interface Slide {
   key: string;
+  art: ArtVariant;
   /** Number of CardImages on the slide; Share waits until each has settled. */
   images: number;
   locked?: boolean;
+  /** The summary slide ends the story with Share + Replay instead of auto-advancing. */
+  final?: boolean;
   hide?: { kind: 'venues' | 'nights'; key: string; label: string };
-  render: (t: CardTheme, u: number, settled: () => void) => React.ReactNode;
+  render: (c: Colourway, u: number, settled: () => void) => React.ReactNode;
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const periodLabel = (p: string) => (p.length === 4 ? p : `${MONTHS[Number(p.slice(5, 7)) - 1]} ${p.slice(0, 4)}`);
+const periodLabel = (p: string) => (p.length === 4 ? p : MONTHS[Number(p.slice(5, 7)) - 1]);
 const nightLabel = (nightKey: string) =>
   new Date(`${nightKey}T12:00:00Z`).toLocaleDateString('en-ZA', { weekday: 'long', day: 'numeric', month: 'long' });
 const initialsOf = (name: string) => name.split(' ').map((p) => p[0]).filter(Boolean).slice(0, 2).join('').toUpperCase();
+const pct = (v: number) => `${Math.max(1, Math.round((1 - v) * 100))}%`; // share above you = "top X%"
+
+// ── Motion ─────────────────────────────────────────────────────────────────
+
+const rise = (delay: number) => FadeInDown.duration(550).delay(delay);
+
+// Counts up to `to` once, as the slide enters.
+function CountUp({ to, style }: { to: number; style: object }) {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const started = Date.now();
+    const id = setInterval(() => {
+      const p = Math.min(1, (Date.now() - started) / 900);
+      setN(Math.round(to * (1 - Math.pow(1 - p, 3))));
+      if (p === 1) clearInterval(id);
+    }, 30);
+    return () => clearInterval(id);
+  }, [to]);
+  return <Text style={style}>{n.toLocaleString('en-ZA')}</Text>;
+}
 
 // ── Slide parts ────────────────────────────────────────────────────────────
 
-function Heading({ t, u, kicker, title }: { t: CardTheme; u: number; kicker: string; title: string }) {
+function Headline({ c, u, text, sub, delay = 150, size = 9 }: { c: Colourway; u: number; text: string; sub?: string; delay?: number; size?: number }) {
   return (
-    <View style={{ marginBottom: u * 5 }}>
-      <Text style={{ color: t.accent, fontSize: u * 4, fontWeight: '800', letterSpacing: u * 0.3 }}>{kicker.toUpperCase()}</Text>
-      <Text style={{ color: t.text, fontSize: u * 8, fontWeight: '900', marginTop: u * 1.5 }}>{title}</Text>
+    <Animated.View entering={rise(delay)} style={{ alignItems: 'center' }}>
+      <Text style={{ color: c.ink, fontSize: u * size, fontWeight: '900', textAlign: 'center', lineHeight: u * size * 1.1, letterSpacing: -u * 0.15 }}>{text}</Text>
+      {sub ? <Text style={{ color: c.muted, fontSize: u * 4, fontWeight: '600', textAlign: 'center', marginTop: u * 3, lineHeight: u * 5.6 }}>{sub}</Text> : null}
+    </Animated.View>
+  );
+}
+
+function BigStat({ c, u, value, before, after, sub }: { c: Colourway; u: number; value: number; before: string; after: string; sub?: string }) {
+  return (
+    <Animated.View entering={rise(150)} style={{ alignItems: 'center' }}>
+      <Text style={{ color: c.ink, fontSize: u * 7, fontWeight: '900', textAlign: 'center' }}>{before}</Text>
+      <CountUp to={value} style={{ color: c.ink, fontSize: u * 30, fontWeight: '900', lineHeight: u * 33, letterSpacing: -u * 0.8 }} />
+      <Text style={{ color: c.ink, fontSize: u * 7, fontWeight: '900', textAlign: 'center' }}>{after}</Text>
+      {sub ? <Text style={{ color: c.muted, fontSize: u * 4, fontWeight: '600', textAlign: 'center', marginTop: u * 3 }}>{sub}</Text> : null}
+    </Animated.View>
+  );
+}
+
+// A photo or, without one, a coloured tile with the initial.
+function Tile({ c, u, size, uri, label, settled }: { c: Colourway; u: number; size: number; uri?: string | null; label: string; settled: () => void }) {
+  if (uri) return <CardImage uri={uri} style={{ width: u * size, height: u * size, borderRadius: u * 1.2 }} onSettled={settled} />;
+  return (
+    <View style={{ width: u * size, height: u * size, borderRadius: u * 1.2, backgroundColor: c.a, alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ color: c.bg, fontSize: u * size * 0.45, fontWeight: '900' }}>{initialsOf(label).slice(0, 1)}</Text>
     </View>
   );
 }
 
-function Big({ t, u, value, label }: { t: CardTheme; u: number; value: string; label: string }) {
-  return (
-    <View style={{ flex: 1, justifyContent: 'center' }}>
-      <Text style={{ color: t.accent, fontSize: u * 34, fontWeight: '900' }}>{value}</Text>
-      <Text style={{ color: t.text, fontSize: u * 6, fontWeight: '700' }}>{label}</Text>
-    </View>
-  );
-}
+interface RankRow { key: string; title: string; sub?: string; uri?: string | null; person?: boolean }
 
-function Lines({ t, u, rows, compact }: { t: CardTheme; u: number; rows: { left: string; right?: string }[]; compact?: boolean }) {
+function Ranked({ c, u, title, rows, settled }: { c: Colourway; u: number; title: string; rows: RankRow[]; settled: () => void }) {
   return (
     <View>
+      <Animated.Text entering={rise(100)} style={{ color: c.ink, fontSize: u * 7.5, fontWeight: '900', marginBottom: u * 5 }}>{title}</Animated.Text>
       {rows.map((r, i) => (
-        <View key={i} style={{ flexDirection: 'row', justifyContent: 'space-between', backgroundColor: t.panel, borderRadius: u * 3, padding: u * (compact ? 2.6 : 4), marginBottom: u * (compact ? 1.6 : 2.5) }}>
-          <Text style={{ color: t.text, fontSize: u * 5, fontWeight: '800', flex: 1 }} numberOfLines={1}>{r.left}</Text>
-          {r.right ? <Text style={{ color: t.muted, fontSize: u * 4.4, fontWeight: '700', marginLeft: u * 2 }}>{r.right}</Text> : null}
-        </View>
+        <Animated.View key={r.key} entering={rise(300 + i * 140)} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: u * 3.5 }}>
+          <Text style={{ color: c.ink, fontSize: u * 7, fontWeight: '900', width: u * 9 }}>{i + 1}</Text>
+          {r.person ? (
+            <Avatar photoURL={r.uri ?? null} initials={initialsOf(r.title)} seed={r.key} size={u * 13} />
+          ) : (
+            <Tile c={c} u={u} size={13} uri={r.uri} label={r.title} settled={settled} />
+          )}
+          <View style={{ flex: 1, marginLeft: u * 3.5 }}>
+            <Text style={{ color: c.ink, fontSize: u * 4.6, fontWeight: '900' }} numberOfLines={1}>{r.title}</Text>
+            {r.sub ? <Text style={{ color: c.muted, fontSize: u * 3.6, fontWeight: '600', marginTop: u * 0.6 }} numberOfLines={1}>{r.sub}</Text> : null}
+          </View>
+        </Animated.View>
       ))}
     </View>
   );
@@ -82,118 +132,237 @@ function Lines({ t, u, rows, compact }: { t: CardTheme; u: number; rows: { left:
 // Back shot with the front shot inset, BeReal style.
 function Photo({ p, u, w, settled }: { p: CardPhoto; u: number; w: number; settled: () => void }) {
   return (
-    <View style={{ width: w, height: (w * 4) / 3 }}>
-      <CardImage uri={p.backUrl} style={{ width: w, height: (w * 4) / 3, borderRadius: u * 3 }} onSettled={settled} />
+    <Animated.View entering={ZoomIn.duration(600).delay(250)} style={{ width: w, height: (w * 4) / 3, alignSelf: 'center' }}>
+      <CardImage uri={p.backUrl} style={{ width: w, height: (w * 4) / 3, borderRadius: u * 2 }} onSettled={settled} />
       <CardImage
         uri={p.frontUrl}
-        style={{ position: 'absolute', top: u * 2, left: u * 2, width: w * 0.3, height: w * 0.4, borderRadius: u * 2, borderWidth: u * 0.6, borderColor: '#000' }}
+        style={{ position: 'absolute', top: u * 2, left: u * 2, width: w * 0.3, height: w * 0.4, borderRadius: u * 1.5, borderWidth: u * 0.6, borderColor: '#000' }}
         onSettled={settled}
       />
-    </View>
+    </Animated.View>
   );
 }
 
-// oneRow: at most 4 faces (3 + "+N" when more) so a busy card never wraps into its footer.
-function Crew({ t, u, crew, size = 18, oneRow }: { t: CardTheme; u: number; crew: CrewMember[]; size?: number; oneRow?: boolean }) {
-  const shown = oneRow && crew.length > 4 ? crew.slice(0, 3) : crew;
-  const width = u * (oneRow ? 21 : size + 10);
+// At most 4 faces (3 and "+N" when more), on one row, so a busy card never wraps into its footer.
+function CrewRow({ c, u, crew }: { c: Colourway; u: number; crew: CrewMember[] }) {
+  const shown = crew.length > 4 ? crew.slice(0, 3) : crew;
   return (
-    <View style={{ flexDirection: 'row', flexWrap: oneRow ? 'nowrap' : 'wrap' }}>
-      {shown.map((c) => (
-        <View key={c.uid} style={{ alignItems: 'center', width, marginBottom: u * 3 }}>
-          <Avatar photoURL={c.photo} initials={initialsOf(c.name)} seed={c.uid} size={u * size} />
-          <Text style={{ color: t.text, fontSize: u * 4, fontWeight: '700', marginTop: u * 1.5 }} numberOfLines={1}>{c.name}</Text>
+    <Animated.View entering={rise(500)} style={{ flexDirection: 'row', justifyContent: 'center' }}>
+      {shown.map((m) => (
+        <View key={m.uid} style={{ alignItems: 'center', width: u * 20 }}>
+          <Avatar photoURL={m.photo} initials={initialsOf(m.name)} seed={m.uid} size={u * 13} />
+          <Text style={{ color: c.ink, fontSize: u * 3.4, fontWeight: '800', marginTop: u * 1.2 }} numberOfLines={1}>{m.name}</Text>
         </View>
       ))}
       {shown.length < crew.length ? (
-        <View style={{ width, height: u * size, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ color: t.muted, fontSize: u * 5, fontWeight: '800' }}>+{crew.length - shown.length}</Text>
+        <View style={{ width: u * 20, height: u * 13, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: c.ink, fontSize: u * 5, fontWeight: '900' }}>+{crew.length - shown.length}</Text>
         </View>
       ) : null}
-    </View>
+    </Animated.View>
   );
 }
-
-// At most 3 venue rows: a longer night ends with "+ N more" so the card never overflows.
-const nightRows = (venues: { name: string }[]) =>
-  venues.length <= 3
-    ? venues.map((v) => ({ left: v.name }))
-    : [...venues.slice(0, 2).map((v) => ({ left: v.name })), { left: `+ ${venues.length - 2} more` }];
 
 // ── Slide builders ─────────────────────────────────────────────────────────
 
 const photoSlide = (p: CardPhoto): Slide => ({
   key: `photo:${p.memoryId}`,
+  art: 'corners',
   images: 2,
-  render: (t, u, settled) => (
+  render: (c, u, s) => (
     <>
-      <Heading t={t} u={u} kicker={nightLabel(p.nightKey)} title={p.venueName} />
-      <Photo p={p} u={u} w={u * 88} settled={settled} />
+      <Photo p={p} u={u} w={u * 68} settled={s} />
+      <View style={{ marginTop: u * 6 }}>
+        <Headline c={c} u={u} text={p.venueName} sub={nightLabel(p.nightKey)} delay={450} size={8} />
+      </View>
     </>
   ),
 });
 
 const bundleSlide = (photos: CardPhoto[]): Slide => ({
   key: 'bundle',
+  art: 'pixels',
   images: photos.length,
-  render: (t, u, settled) => (
+  render: (c, u, s) => (
     <>
-      <Heading t={t} u={u} kicker={nightLabel(photos[0].nightKey)} title={photos[0].venueName} />
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }}>
-        {photos.map((p) => (
-          <CardImage key={p.memoryId} uri={p.backUrl} style={{ width: u * 43, height: u * 57, borderRadius: u * 3, marginBottom: u * 2 }} onSettled={settled} />
+      <Headline c={c} u={u} text={photos[0].venueName} sub={nightLabel(photos[0].nightKey)} size={8} />
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginTop: u * 6 }}>
+        {photos.map((p, i) => (
+          <Animated.View key={p.memoryId} entering={ZoomIn.duration(450).delay(300 + i * 120)}>
+            <CardImage uri={p.backUrl} style={{ width: u * 39, height: u * 52, borderRadius: u * 2, marginBottom: u * 3 }} onSettled={s} />
+          </Animated.View>
         ))}
       </View>
     </>
   ),
 });
 
-function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean): Slide[] {
+// At most 3 venue rows: a longer night ends with "+ N more" so the card never overflows.
+const nightRows = (venues: { venueKey: string; name: string }[]): RankRow[] =>
+  (venues.length <= 3 ? venues : venues.slice(0, 2)).map((v) => ({ key: v.venueKey, title: v.name }))
+    .concat(venues.length > 3 ? [{ key: 'more', title: `+ ${venues.length - 2} more` }] : []);
+
+function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, firstName: string): Slide[] {
+  const annual = w.period.length === 4;
   const label = periodLabel(w.period);
+  const topVenue = w.topVenues[0];
   const slides: Slide[] = [
-    { key: 'nights', images: 0, render: (t, u) => (<><Heading t={t} u={u} kicker={`Your ${label}`} title="Nights out" /><Big t={t} u={u} value={String(w.nights)} label={w.nights === 1 ? 'night out' : 'nights out'} /></>) },
+    {
+      key: 'intro',
+      art: 'stairs',
+      images: 0,
+      render: (c, u) => (
+        <Headline c={c} u={u} size={12} text={firstName ? `Hi ${firstName}` : 'Hi there'}
+          sub={annual ? `Your ${label} in nightlife is ready. Are you?` : `Your ${label} Wrapped is ready. Are you?`} />
+      ),
+    },
+    {
+      key: 'nights',
+      art: 'stairs',
+      images: 0,
+      render: (c, u) => (
+        <BigStat c={c} u={u} value={w.nights} before="You went out" after={annual ? `nights in ${label}` : `nights in ${label}`}
+          sub={w.percentiles ? `That's more than ${Math.round(w.percentiles.nights * 100)}% of BarHoppers.` : 'Not bad at all.'} />
+      ),
+    },
   ];
-  if (w.topVenues.length) {
+  if (topVenue) {
+    slides.push({
+      key: 'top-venue',
+      art: 'pixels',
+      images: topVenue.photo ? 1 : 0,
+      hide: { kind: 'venues', key: topVenue.venueKey, label: `Hide ${topVenue.name}` },
+      render: (c, u, s) => (
+        <>
+          <Animated.View entering={ZoomIn.duration(600).delay(150)} style={{ alignSelf: 'center' }}>
+            <Tile c={c} u={u} size={56} uri={topVenue.photo} label={topVenue.name} settled={s} />
+          </Animated.View>
+          <View style={{ marginTop: u * 7 }}>
+            <Headline c={c} u={u} size={7.5} delay={450} text={`Your top spot was ${topVenue.name}`}
+              sub={`${topVenue.nights} ${topVenue.nights === 1 ? 'night' : 'nights'} there. They know your order.`} />
+          </View>
+        </>
+      ),
+    });
     slides.push({
       key: 'venues',
-      images: 0,
-      hide: { kind: 'venues', key: w.topVenues[0].venueKey, label: `Hide ${w.topVenues[0].name}` },
-      render: (t, u) => (<><Heading t={t} u={u} kicker={label} title="Your top spots" /><Lines t={t} u={u} rows={w.topVenues.map((v) => ({ left: v.name, right: `${v.nights} ${v.nights === 1 ? 'night' : 'nights'}` }))} /></>),
+      art: 'bands',
+      images: w.topVenues.filter((v) => v.photo).length,
+      render: (c, u, s) => (
+        <Ranked c={c} u={u} settled={s} title="Your top spots"
+          rows={w.topVenues.map((v) => ({ key: v.venueKey, title: v.name, sub: `${v.nights} ${v.nights === 1 ? 'night' : 'nights'}`, uri: v.photo }))} />
+      ),
     });
   }
   slides.push(
     top
-      ? { key: 'top', images: 2, render: (t, u, s) => (<><Heading t={t} u={u} kicker={`${label} · ${top.likeCount} likes`} title="Your most-liked photo" /><Photo p={top} u={u} w={u * 88} settled={s} /></>) }
-      : { key: 'top', images: 0, render: (t, u) => (<><Heading t={t} u={u} kicker={label} title="Your most-liked photo" /><Text style={{ color: t.muted, fontSize: u * 5 }}>Post a public photo at a venue and the most-liked one lands here.</Text></>) },
+      ? {
+          key: 'top-photo',
+          art: 'corners',
+          images: 2,
+          render: (c, u, s) => (
+            <>
+              <Photo p={top} u={u} w={u * 58} settled={s} />
+              <View style={{ marginTop: u * 6 }}>
+                <Headline c={c} u={u} size={7} delay={450} text={`Your most-liked photo got ${top.likeCount} likes`} sub={top.venueName} />
+              </View>
+            </>
+          ),
+        }
+      : {
+          key: 'top-photo',
+          art: 'corners',
+          images: 0,
+          render: (c, u) => <Headline c={c} u={u} size={8} text="Your most-liked photo lands here" sub="Post a public photo at a venue next time you're out." />,
+        },
   );
-  if (w.crew.length) slides.push({ key: 'crew', images: 0, render: (t, u) => (<><Heading t={t} u={u} kicker={label} title="Your crew" /><Crew t={t} u={u} crew={w.crew} /></>) });
-  slides.push({
-    key: 'deep',
-    images: 0,
-    locked: !isPro,
-    render: (t, u) => (<><Heading t={t} u={u} kicker={`${label} · Pro`} title="The deep cut" /><Lines t={t} u={u} rows={[
-      { left: 'Different venues', right: String(w.deep.distinctVenues) },
-      ...(w.deep.busiestWeekday ? [{ left: 'Busiest night', right: w.deep.busiestWeekday }] : []),
-      ...(w.deep.latestArrival ? [{ left: 'Latest arrival', right: w.deep.latestArrival }] : []),
-      { left: 'Squad nights', right: String(w.deep.squadNights) },
-    ]} /></>),
-  });
-  if (w.persona) slides.push({ key: 'persona', images: 0, render: (t, u) => (<><Heading t={t} u={u} kicker={label} title="You are" /><View style={{ flex: 1, justifyContent: 'center' }}><Text style={{ color: t.accent, fontSize: u * 13, fontWeight: '900' }}>{w.persona}</Text></View></>) });
-  const pct = w.percentiles;
-  if (pct) {
-    slides.push({ key: 'pct', images: 0, render: (t, u) => (<><Heading t={t} u={u} kicker={label} title="Among BarHoppers" /><Lines t={t} u={u} rows={[
-      { left: 'More nights out than', right: `${Math.round(pct.nights * 100)}%` },
-      { left: 'More venues than', right: `${Math.round(pct.venues * 100)}%` },
-    ]} /></>) });
+  if (w.crew.length) {
+    slides.push({
+      key: 'crew',
+      art: 'stairs',
+      images: 0,
+      render: (c, u, s) => (
+        <Ranked c={c} u={u} settled={s} title="Your crew"
+          rows={w.crew.map((m) => ({ key: m.uid, title: m.name, sub: m.nightKeys ? `${m.nightKeys.length} nights together` : undefined, uri: m.photo, person: true }))} />
+      ),
+    });
   }
   slides.push({
-    key: 'summary',
+    key: 'deep',
+    art: 'pixels',
     images: 0,
-    render: (t, u) => (<><Heading t={t} u={u} kicker="BarHop Wrapped" title={label} /><Lines t={t} u={u} rows={[
-      { left: 'Nights out', right: String(w.nights) },
-      ...(w.topVenues[0] ? [{ left: 'Top spot', right: w.topVenues[0].name }] : []),
-      ...(w.persona ? [{ left: 'Persona', right: w.persona }] : []),
-    ]} /></>),
+    locked: !isPro,
+    render: (c, u, s) => (
+      <Ranked c={c} u={u} settled={s} title="The deep cut"
+        rows={[
+          { key: 'v', title: `${w.deep.distinctVenues} different venues` },
+          ...(w.deep.busiestWeekday ? [{ key: 'w', title: `${w.deep.busiestWeekday}s were your night` }] : []),
+          ...(w.deep.latestArrival ? [{ key: 'l', title: `Latest arrival ${w.deep.latestArrival}` }] : []),
+          { key: 's', title: `${w.deep.squadNights} squad ${w.deep.squadNights === 1 ? 'night' : 'nights'}` },
+        ]} />
+    ),
+  });
+  if (w.persona) {
+    slides.push({
+      key: 'persona',
+      art: 'bands',
+      images: 0,
+      render: (c, u) => <Headline c={c} u={u} size={12} text={w.persona!} sub={`That was your ${label} on a night out.`} />,
+    });
+  }
+  if (w.percentiles) {
+    const p = w.percentiles;
+    slides.push({
+      key: 'pct',
+      art: 'stairs',
+      images: 0,
+      render: (c, u) => (
+        <Headline c={c} u={u} size={8.5} text={`You were in the top ${pct(p.nights)} of BarHoppers`}
+          sub={`For nights out. And the top ${pct(p.venues)} for different venues.`} />
+      ),
+    });
+  }
+  slides.push({
+    key: 'outro',
+    art: 'corners',
+    images: 0,
+    render: (c, u) => <Headline c={c} u={u} size={9.5} text="Thanks for going out with us" sub="See you out there. Here's your summary." />,
+  });
+  slides.push({
+    key: 'summary',
+    art: 'bands',
+    images: topVenue?.photo ? 1 : 0,
+    final: true,
+    render: (c, u, s) => (
+      <>
+        {topVenue ? (
+          <Animated.View entering={ZoomIn.duration(500).delay(100)} style={{ alignSelf: 'center', marginBottom: u * 6 }}>
+            <Tile c={c} u={u} size={42} uri={topVenue.photo} label={topVenue.name} settled={s} />
+          </Animated.View>
+        ) : null}
+        <Animated.View entering={rise(300)} style={{ flexDirection: 'row' }}>
+          <View style={{ flex: 1, marginRight: u * 3 }}>
+            <Text style={{ color: c.muted, fontSize: u * 3.4, fontWeight: '800', marginBottom: u * 1.5 }}>Top spots</Text>
+            {w.topVenues.slice(0, 5).map((v, i) => (
+              <Text key={v.venueKey} style={{ color: c.ink, fontSize: u * 3.8, fontWeight: '800', marginBottom: u * 0.8 }} numberOfLines={1}>{`${i + 1} ${v.name}`}</Text>
+            ))}
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: c.muted, fontSize: u * 3.4, fontWeight: '800', marginBottom: u * 1.5 }}>{w.crew.length ? 'Crew' : 'Persona'}</Text>
+            {w.crew.length
+              ? w.crew.slice(0, 5).map((m, i) => (
+                  <Text key={m.uid} style={{ color: c.ink, fontSize: u * 3.8, fontWeight: '800', marginBottom: u * 0.8 }} numberOfLines={1}>{`${i + 1} ${m.name}`}</Text>
+                ))
+              : <Text style={{ color: c.ink, fontSize: u * 3.8, fontWeight: '800' }}>{w.persona ?? 'The Good-Timer'}</Text>}
+          </View>
+        </Animated.View>
+        <Animated.View entering={rise(500)} style={{ marginTop: u * 5 }}>
+          <Text style={{ color: c.muted, fontSize: u * 3.4, fontWeight: '800' }}>Nights out</Text>
+          <Text style={{ color: c.ink, fontSize: u * 11, fontWeight: '900' }}>{w.nights}</Text>
+          <Text style={{ color: c.muted, fontSize: u * 3.2, fontWeight: '800', marginTop: u * 1 }}>{`BARHOP WRAPPED · ${label.toUpperCase()}`}</Text>
+        </Animated.View>
+      </>
+    ),
   });
   return slides;
 }
@@ -218,19 +387,20 @@ function sampleWrapped(annual: boolean): WrappedDoc {
 
 export default function StoryScreen({ navigation, route }: Props) {
   const { kind, id } = route.params;
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const { friends } = useFriends();
   const { isPro } = useConsumerSubscription();
-  const { colors } = useTheme();
-  const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
   const { width: screenW, height: screenH } = useWindowDimensions();
-  const cardW = Math.min(screenW - 32, ((screenH - insets.top - insets.bottom - 150) * 9) / 16);
+  // The card fills the width; the bars above and below take what's left.
+  const cardW = Math.min(screenW, ((screenH - insets.top - insets.bottom - 110) * 9) / 16);
+  const firstName = (profile?.displayName ?? '').trim().split(/\s+/)[0] ?? '';
 
   const [slides, setSlidesState] = useState<Slide[] | null>(null);
   const [index, setIndex] = useState(0);
   const [settled, setSettled] = useState<Record<string, number>>({});
-  const [theme, setTheme] = useState<CardThemeName>('sodium');
+  const [entered, setEntered] = useState(false);
+  const [theme, setTheme] = useState<CardThemeName>('neon');
   const [watermark, setWatermark] = useState(true);
   const [upsell, setUpsell] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -265,31 +435,38 @@ export default function StoryScreen({ navigation, route }: Props) {
         markRecapSeen(`night:${id}`);
         const night = await buildNightRecap(uid, id, friends);
         if (!night) return setSlides([]);
+        const photo = night.photos[0];
         return setSlides([{
           key: 'night',
-          images: night.photos[0] ? 2 : 0,
+          art: 'stairs',
+          images: photo ? 2 : 0,
           hide: { kind: 'nights', key: id, label: 'Hide this night' },
-          render: (t, u, s) => (
+          render: (c, u, s) => (
             <>
-              <Heading t={t} u={u} kicker={nightLabel(id)} title="Last night" />
-              <Lines t={t} u={u} compact rows={nightRows(night.venues)} />
-              {night.photos[0] ? <View style={{ alignItems: 'center', marginVertical: u * 2 }}><Photo p={night.photos[0]} u={u} w={u * (night.crew.length ? 36 : 52)} settled={s} /></View> : null}
-              {night.crew.length ? (<><Text style={{ color: t.muted, fontSize: u * 4, fontWeight: '700', marginBottom: u * 2 }}>With</Text><Crew t={t} u={u} crew={night.crew} size={13} oneRow /></>) : null}
+              <Animated.Text entering={rise(100)} style={{ color: c.muted, fontSize: u * 3.8, fontWeight: '800', textAlign: 'center' }}>{nightLabel(id).toUpperCase()}</Animated.Text>
+              <Headline c={c} u={u} size={11} text="Last night" delay={200} />
+              <View style={{ marginTop: u * 4 }}>
+                {nightRows(night.venues).map((r, i) => (
+                  <Animated.Text key={r.key} entering={rise(350 + i * 120)} style={{ color: c.ink, fontSize: u * 5.4, fontWeight: '900', textAlign: 'center', marginBottom: u * 1.2 }} numberOfLines={1}>{r.title}</Animated.Text>
+                ))}
+              </View>
+              {photo ? <View style={{ marginVertical: u * 4 }}><Photo p={photo} u={u} w={u * (night.crew.length ? 34 : 48)} settled={s} /></View> : null}
+              {night.crew.length ? <CrewRow c={c} u={u} crew={night.crew} /> : null}
             </>
           ),
         }]);
       }
-      if (__DEV__ && id.startsWith('sample')) return setSlides(wrappedSlides(sampleWrapped(kind === 'year'), null, isPro));
+      if (__DEV__ && id.startsWith('sample')) return setSlides(wrappedSlides(sampleWrapped(kind === 'year'), null, isPro, firstName));
       markRecapSeen(`${kind}:${id}`);
       const w = await readWrapped(uid, id);
       if (!w) return setSlides([]);
       const view = await viewWrapped(uid, w, friends);
-      setSlides(wrappedSlides(view.doc, view.topPhoto, isPro));
+      setSlides(wrappedSlides(view.doc, view.topPhoto, isPro, firstName));
     } catch (error) {
       console.warn('[StoryScreen] load failed:', error);
       setSlides([]);
     }
-  }, [kind, id, user?.uid, friendKey, isPro]);
+  }, [kind, id, user?.uid, friendKey, isPro, firstName]);
 
   useEffect(() => {
     load();
@@ -298,19 +475,40 @@ export default function StoryScreen({ navigation, route }: Props) {
   // A reload can drop slides (a friend removed, a venue hidden): stay inside the new list.
   const at = slides ? Math.max(0, Math.min(index, slides.length - 1)) : 0;
   const slide = slides?.[at];
-  const ready = !!slide && (settled[slide.key] ?? 0) >= slide.images;
+  const ready = !!slide && entered && (settled[slide.key] ?? 0) >= slide.images;
   const onSettled = useCallback(() => {
     if (slide) setSettled((s) => ({ ...s, [slide.key]: (s[slide.key] ?? 0) + 1 }));
   }, [slide]);
 
-  function step(delta: number) {
+  const step = useCallback((delta: number) => {
     if (!slides) return;
     const next = at + delta;
     if (next < 0) return;
     if (next >= slides.length) return navigation.goBack();
     setSettled((s) => ({ ...s, [slides[next].key]: 0 }));
     setIndex(next);
-  }
+  }, [slides, at, navigation]);
+
+  // Entrance gate and auto-advance, restarted on every slide. Paused while the
+  // share sheet or the upsell is open; the summary slide waits for the user.
+  const progress = useSharedValue(0);
+  const paused = sharing || upsell;
+  useEffect(() => {
+    setEntered(false);
+    const t = setTimeout(() => setEntered(true), ENTRANCE_MS);
+    return () => clearTimeout(t);
+  }, [slide?.key]);
+  useEffect(() => {
+    if (!slide || paused || slide.final) {
+      cancelAnimation(progress);
+      return;
+    }
+    progress.value = 0;
+    progress.value = withTiming(1, { duration: SLIDE_MS, easing: Easing.linear });
+    const t = setTimeout(() => step(1), SLIDE_MS);
+    return () => clearTimeout(t);
+  }, [slide?.key, paused, step]);
+  const fillStyle = useAnimatedStyle(() => ({ width: `${progress.value * 100}%` }));
 
   async function share() {
     if (!slide || !cardRef.current) return;
@@ -330,91 +528,108 @@ export default function StoryScreen({ navigation, route }: Props) {
     const h = slide?.hide;
     const uid = user?.uid;
     if (!h || !uid) return;
+    setSharing(true); // pauses auto-advance while the alert is up
     Alert.alert(h.label, 'It will be left out of every recap. Undo it in Profile → Hidden from recaps.', [
-      { text: 'Cancel', style: 'cancel' },
+      { text: 'Cancel', style: 'cancel', onPress: () => setSharing(false) },
       {
         text: 'Hide',
         style: 'destructive',
         onPress: async () => {
           await hideFromRecaps(uid, h.kind, h.key).catch((e) => console.warn('[StoryScreen] hide failed:', e));
           refreshRecaps();
+          setSharing(false);
           setIndex(0);
           setSettled({});
           load();
         },
       },
-    ]);
+    ], { cancelable: true, onDismiss: () => setSharing(false) });
   }
 
   const proOnly = (fn: () => void) => () => (isPro ? fn() : setUpsell(true));
+  const themeNames = Object.keys(CARD_THEMES) as CardThemeName[];
+  const activeTheme = isPro ? theme : 'neon';
+  const c = colourwayFor(activeTheme, at);
 
   return (
-    <View style={[styles.root, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}>
+    <View style={[styles.root, { paddingTop: insets.top + 6, paddingBottom: insets.bottom + 8 }]}>
       <View style={styles.topBar}>
         <View style={styles.progress}>
-          {(slides ?? []).map((s, i) => <View key={s.key} style={[styles.dash, i <= at && styles.dashOn]} />)}
+          {(slides ?? []).map((s, i) => (
+            <View key={s.key} style={styles.dash}>
+              {i < at ? <View style={[styles.dashFill, { width: '100%' }]} /> : i === at ? <Animated.View style={[styles.dashFill, slide?.final ? { width: '100%' } : fillStyle]} /> : null}
+            </View>
+          ))}
         </View>
         <Pressable onPress={() => navigation.goBack()} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
-          <Ionicons name="close" size={26} color={colors.text} />
+          <Ionicons name="close" size={26} color="#FFFFFF" />
         </Pressable>
       </View>
 
       {slides === null ? (
-        <ActivityIndicator style={styles.fill} color={colors.primary} />
+        <ActivityIndicator style={styles.fill} color="#FFFFFF" />
       ) : !slide ? (
         <View style={[styles.fill, styles.center]}>
           <Text style={styles.empty}>Nothing to show here yet.</Text>
         </View>
       ) : (
         <View style={[styles.fill, styles.center]}>
-          <ShareCard ref={cardRef} theme={isPro ? theme : 'sodium'} watermark={!isPro || watermark} width={cardW}>
-            {(t, u) =>
+          {/* key remounts the card, so every slide replays its entrance motion. */}
+          <ShareCard key={`${slide.key}:${activeTheme}`} ref={cardRef} colourway={c} art={slide.art} watermark={!isPro || watermark} width={cardW}>
+            {(cc, u) =>
               slide.locked ? (
-                <View style={[styles.fill, styles.center]}>
-                  <Ionicons name="lock-closed" size={u * 14} color={t.accent} />
-                  <Text style={{ color: t.text, fontSize: u * 6, fontWeight: '800', marginTop: u * 3, textAlign: 'center' }}>Deep stats are a Pro feature</Text>
+                <View style={{ alignItems: 'center' }}>
+                  <Ionicons name="lock-closed" size={u * 16} color={cc.ink} />
+                  <Headline c={cc} u={u} size={8} text="The deep cut is Pro" sub="Your busiest night, latest arrival and squad nights." />
                 </View>
               ) : (
-                slide.render(t, u, onSettled)
+                slide.render(cc, u, onSettled)
               )
             }
           </ShareCard>
           {/* Tap zones: left goes back, right goes forward. */}
-          <Pressable style={[styles.zone, { left: 0 }]} onPress={() => step(-1)} accessibilityLabel="Previous" />
-          <Pressable style={[styles.zone, { right: 0 }]} onPress={() => step(1)} accessibilityLabel="Next" />
+          <Pressable style={[styles.zone, { left: 0 }]} onPress={() => step(-1)} accessibilityRole="button" accessibilityLabel="Previous" />
+          <Pressable style={[styles.zone, { right: 0 }]} onPress={() => step(1)} accessibilityRole="button" accessibilityLabel="Next" />
         </View>
       )}
 
       {slide ? (
-        <View style={styles.controls}>
-          <View style={styles.row}>
-            {(Object.keys(CARD_THEMES) as CardThemeName[]).map((name) => (
-              <Pressable
-                key={name}
-                onPress={proOnly(() => setTheme(name))}
-                style={[styles.swatch, { backgroundColor: CARD_THEMES[name].bg, borderColor: CARD_THEMES[name].accent }, (isPro ? theme : 'sodium') === name && styles.swatchOn]}
-                accessibilityRole="button"
-                accessibilityLabel={`${name} card theme${isPro ? '' : ', Pro'}`}
-              />
-            ))}
-            <View style={styles.spacer} />
-            <Text style={styles.label}>Watermark</Text>
-            <Switch value={!isPro || watermark} onValueChange={(v) => (isPro ? setWatermark(v) : setUpsell(true))} />
-          </View>
-          <View style={styles.row}>
-            {slide.hide ? (
-              <Pressable onPress={hide} style={styles.secondary} accessibilityRole="button">
-                <Text style={styles.secondaryText}>{slide.hide.label}</Text>
-              </Pressable>
-            ) : <View style={styles.spacer} />}
+        <View style={styles.bottomBar}>
+          <View style={styles.side}>
             <Pressable
-              onPress={slide.locked ? () => setUpsell(true) : share}
-              disabled={sharing || (!slide.locked && !ready)}
-              style={[styles.share, (sharing || (!slide.locked && !ready)) && styles.dim]}
-              accessibilityRole="button"
+              onPress={proOnly(() => setTheme(themeNames[(themeNames.indexOf(theme) + 1) % themeNames.length]))}
+              hitSlop={8} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={`Change colours${isPro ? '' : ', Pro'}`}
             >
-              <Text style={styles.shareText}>{slide.locked ? 'Unlock with Pro' : sharing ? 'Sharing…' : 'Share'}</Text>
+              <Ionicons name="color-palette-outline" size={22} color="#FFFFFF" />
             </Pressable>
+            <Pressable
+              onPress={proOnly(() => setWatermark((v) => !v))}
+              hitSlop={8} style={styles.iconButton} accessibilityRole="switch" accessibilityState={{ checked: !isPro || watermark }}
+              accessibilityLabel={`BarHop watermark${isPro ? '' : ', Pro'}`}
+            >
+              <Ionicons name={!isPro || watermark ? 'water' : 'water-outline'} size={22} color="#FFFFFF" />
+            </Pressable>
+          </View>
+          <Pressable
+            onPress={slide.locked ? () => setUpsell(true) : share}
+            disabled={sharing || (!slide.locked && !ready)}
+            style={[styles.share, (sharing || (!slide.locked && !ready)) && styles.dim]}
+            accessibilityRole="button"
+          >
+            <Ionicons name={slide.locked ? 'lock-open-outline' : 'share-outline'} size={18} color="#0A0A0A" />
+            <Text style={styles.shareText}>{slide.locked ? 'Unlock with Pro' : sharing ? 'Sharing…' : 'Share this story'}</Text>
+          </Pressable>
+          <View style={[styles.side, { justifyContent: 'flex-end' }]}>
+            {slide.final ? (
+              <Pressable onPress={() => { setSettled({}); setIndex(0); }} hitSlop={8} style={styles.iconButton} accessibilityRole="button" accessibilityLabel="Replay from the beginning">
+                <Ionicons name="refresh" size={22} color="#FFFFFF" />
+              </Pressable>
+            ) : null}
+            {slide.hide ? (
+              <Pressable onPress={hide} hitSlop={8} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={slide.hide.label}>
+                <Ionicons name="eye-off-outline" size={22} color="#FFFFFF" />
+              </Pressable>
+            ) : null}
           </View>
         </View>
       ) : null}
@@ -422,7 +637,7 @@ export default function StoryScreen({ navigation, route }: Props) {
       <ProUpsellModal
         visible={upsell}
         title="Make your cards yours"
-        message="Pro adds Wrapped deep stats, card themes and shares without the watermark."
+        message="Pro adds Wrapped deep stats, more colour sets and shares without the watermark."
         onClose={() => setUpsell(false)}
         source="story"
       />
@@ -430,26 +645,21 @@ export default function StoryScreen({ navigation, route }: Props) {
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    root: { flex: 1, backgroundColor: colors.background, paddingHorizontal: 16 },
-    topBar: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-    progress: { flex: 1, flexDirection: 'row', marginRight: 12 },
-    dash: { flex: 1, height: 3, borderRadius: 2, backgroundColor: colors.border, marginRight: 4 },
-    dashOn: { backgroundColor: colors.primary },
-    fill: { flex: 1 },
-    center: { alignItems: 'center', justifyContent: 'center' },
-    empty: { color: colors.textMuted, fontSize: 16 },
-    zone: { position: 'absolute', top: 0, bottom: 0, width: '35%' },
-    controls: { paddingTop: 10 },
-    row: { flexDirection: 'row', alignItems: 'center', marginTop: 8 },
-    swatch: { width: 30, height: 30, borderRadius: 15, borderWidth: 2, marginRight: 10 },
-    swatchOn: { borderWidth: 4 },
-    spacer: { flex: 1 },
-    label: { color: colors.textMuted, marginRight: 6 },
-    secondary: { flex: 1, paddingVertical: 12 },
-    secondaryText: { color: colors.textMuted, fontWeight: '700' },
-    share: { backgroundColor: colors.primary, borderRadius: 14, paddingVertical: 12, paddingHorizontal: 28 },
-    shareText: { color: colors.onPrimary, fontWeight: '800', fontSize: 16 },
-    dim: { opacity: 0.5 },
-  });
+// The story chrome is always black, like the cards' own frame, in both app themes.
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#000000' },
+  topBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, marginBottom: 8 },
+  progress: { flex: 1, flexDirection: 'row', marginRight: 12 },
+  dash: { flex: 1, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)', marginRight: 4, overflow: 'hidden' },
+  dashFill: { height: 3, backgroundColor: '#FFFFFF' },
+  fill: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  empty: { color: '#BBBBBB', fontSize: 16 },
+  zone: { position: 'absolute', top: 0, bottom: 0, width: '35%' },
+  bottomBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingTop: 10 },
+  side: { flex: 1, flexDirection: 'row' },
+  iconButton: { padding: 8 },
+  share: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFFFF', borderRadius: 999, paddingVertical: 11, paddingHorizontal: 20 },
+  shareText: { color: '#0A0A0A', fontWeight: '800', fontSize: 15 },
+  dim: { opacity: 0.5 },
+});

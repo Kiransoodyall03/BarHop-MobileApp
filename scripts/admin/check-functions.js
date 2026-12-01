@@ -197,6 +197,14 @@ const place = {
   assert.deepStrictEqual(me.crew[0].nightKeys, ['2026-11-06', '2026-11-13']);
   assert.strictEqual(wr.percentileRank(values.slice(0, 29), 29), null);
 
+  // Venue photos: a claimed venue's own image beats its stub photo; no photo -> null.
+  const photos = wr.venuePhotoMap(
+    [{ venues: [{ placeId: 'bar1', photoUrl: 'stub1' }, { placeId: 'bar2', photoUrl: 'stub2' }, { placeId: 'bar3' }] }],
+    [{ id: 'doc9', placeId: 'bar1', images: ['', 'own1'] }, { id: 'lonely', images: ['own-lonely'] }],
+  );
+  const withPhotos = wr.withVenuePhotos({ me: { topVenues: [{ venueKey: 'bar1' }, { venueKey: 'bar2' }, { venueKey: 'bar3' }, { venueKey: 'lonely' }] } }, photos);
+  assert.deepStrictEqual(withPhotos.me.topVenues.map((x) => x.photo), ['own1', 'stub2', null, 'own-lonely']);
+
   // Minimum 2 nights for a Wrapped.
   assert.deepStrictEqual(wr.buildWrapped({ period: '2026-11', annual: false, visits: [v('one', 'a', '2026-11-06', '22:00')], memories: [], hiddenByUid: {}, friendships: {} }), {});
 

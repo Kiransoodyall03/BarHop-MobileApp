@@ -38,7 +38,7 @@ export interface WrappedDoc {
   period: string; // 'YYYY-MM' or 'YYYY'
   nights: number;
   nightKeys?: string[]; // absent on docs built before 2026-11-30
-  topVenues: { venueKey: string; name: string; nights: number; nightKeys?: string[] }[];
+  topVenues: { venueKey: string; name: string; nights: number; nightKeys?: string[]; photo?: string | null }[];
   topPhoto: { memoryId: string } | null;
   crew: CrewMember[];
   deep: { distinctVenues: number; busiestWeekday: string | null; latestArrival: string | null; squadNights: number };

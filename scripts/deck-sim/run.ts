@@ -8,6 +8,7 @@ import { beginSection, check, FRIDAY_2130, guard, results, type Failure } from '
 import { runRecordTables } from './records-cases';
 import { SCENARIOS } from './scenarios';
 import { runVisitCases } from './visits-cases';
+import { runWrappedPhotoCases } from './wrapped-photos-cases';
 
 const started = Date.now();
 const sections: { name: string; failures: number; checks: number; ms: number }[] = [];
@@ -37,6 +38,7 @@ for (const [name, fn] of SCENARIOS) section(`scenario ${name}`, () => fn(env));
 section('records case tables', runRecordTables);
 section('controller sessions', () => runControllerSessions(world));
 section('visits', runVisitCases);
+section('wrapped photos', runWrappedPhotoCases);
 
 const { checks, failures, notes } = results();
 for (const s of sections) {

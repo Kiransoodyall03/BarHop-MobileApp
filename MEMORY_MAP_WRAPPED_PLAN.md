@@ -109,7 +109,7 @@
 
 ## Data model
 - **`visits/{uid}_{venueKey}_{nightKey}`:** `ownerId`, `venueKey`, `venueName`, `nightKey`, `arrivedAt`, `verifiedAt`, `source` (`dwell` or `checkin`), `squadId?`. The doc is immutable, and the user's coordinates are never stored.
-- **`memories/{id}`:** `ownerId`, `ownerName`, `ownerPhoto`, `venueKey`, `venueName`, `backUrl`, `frontUrl`, `visibility`, `squadId?`, `nightKey`, `likeCount`, `hidden`, `createdAt`. Sub-collection `likes/{uid}`.
+- **`memories/{id}`:** `ownerId`, `ownerName`, `ownerPhoto`, `venueKey`, `venueName`, `backUrl`, `frontUrl`, `visibility`, `squadId?`, `nightKey`, `likeCount`, `hidden`, `createdAt`, `people` (`solo` or `crew`, the "Just me / With my crew" answer from capture; absent on photos posted before it). Sub-collection `likes/{uid}`.
   - `hidden` is false at create, and only the server changes it after that.
   - `ownerName` and `ownerPhoto` are copied in because strangers can't read `users/{uid}`. The rules limit `ownerPhoto` to the app's own avatar URLs.
   - No coordinates: pins come from the local venue list by `venueKey`, so a client can't put a pin anywhere.
@@ -153,7 +153,7 @@ The build splits into two slices that share almost no files, so two developers c
 **Contracts (agreed in slice 0, changed only by agreement)**
 1. Slice A exports from `visitService.ts`: `visitsTonight(): Promise<VisitTonight[]>` (`{id, venueKey, venueName, source, arrivedAt}`), `checkInOptions(): Promise<VisitVenue[]>` (throws `CheckInError` with a user-facing message), `checkIn(venue): Promise<void>`, `flushVisitQueue(): Promise<void>`, and `isVisitVerified` from `src/utils/visits.ts`. Slice B's FAB (step 10) shows its own picker over `checkInOptions()`, because an Android alert holds only 3 buttons; `postMemory` (step 8) calls `flushVisitQueue`. Slice B also shows `WrappedLocationSheet` the first time the map opens, when `shouldAskForAutomaticNights()` (`WrappedProfileSection.tsx`) is true. (Changed 2026-11-30 while building slice A.)
 2. Slice A's `StoryScreen` takes `{kind: 'photo' | 'bundle' | 'night' | 'month' | 'year', id}`. Slice B only navigates to it, with `photo` (a memory id) and `bundle` (`{venueKey}_{nightKey}`), and never renders cards itself.
-3. Both slices read the memory doc shape in the Data model. Slice B owns its writes; Slice A's Wrapped builder and morning-after card only read it, and need exactly these fields: `ownerId`, `venueKey`, `venueName`, `nightKey`, `visibility`, `hidden`, `likeCount`, `backUrl`, `frontUrl`. The `MemoryDoc` type in `src/services/recapService.ts` is that contract; slice B imports it for its writes, so a renamed field fails typecheck instead of leaving the photo slides empty.
+3. Both slices read the memory doc shape in the Data model. Slice B owns its writes; Slice A's Wrapped builder and morning-after card only read it, and need exactly these fields: `ownerId`, `venueKey`, `venueName`, `nightKey`, `visibility`, `hidden`, `likeCount`, `backUrl`, `frontUrl`, `people`. (`people` added 2026-12-01 for the Wrapped solo, crew and collage pages.) The `MemoryDoc` type in `src/services/recapService.ts` is that contract; slice B imports it for its writes, so a renamed field fails typecheck instead of leaving the photo slides empty.
 4. Friendships carry `acceptedAt`, set on accept (done in slice A, 2026-12-01). Wrapped's crew counts shared nights from it.
 
 **Merge points**
@@ -220,6 +220,7 @@ The build splits into two slices that share almost no files, so two developers c
 9. **`src/screens/CaptureScreen.tsx`** (root stack in `AppNavigator.tsx`).
    - `CameraView` takes the back shot, flips `facing`, and waits for `onCameraReady` before the front shot. Android fires it again after a flip; iOS needs a short delay.
    - Uses `useCameraPermissions()`. When `canAskAgain` is false it shows the Open Settings alert (so does Scan in step 14). It unmounts the camera when the screen loses focus, since only one preview can be active at a time.
+   - After the front shot, ask "Just me" or "With my crew" (`ChipSelect`) and store it as `people: 'solo' | 'crew'`. Wrapped's solo and crew photo pages are built from it (decided 2026-12-01).
    - The visibility picker is `ChipSelect` (`src/components/form/`). Squad visibility uses the active squad from `SquadContext`.
    - No retake: Cancel discards both shots. A failed upload keeps both shots and offers Retry, so poor signal in a bar never loses a photo.
 10. **Memory map in `src/screens/ItineraryScreen.tsx`.**
@@ -400,7 +401,7 @@ Goal: plan lines follow streets and leg labels show real travel times. Today's d
 | Collection | Read | Write |
 |---|---|---|
 | `visits` | get: `id.split('_')[0] == uid` (also works on a missing doc); list: `ownerId == uid` | create: id = `uid_venueKey_nightKey`; `hasOnly` the 8 fields; `source` is `dwell` or `checkin`; a dwell needs `verifiedAt ≥ arrivedAt + 15 min`; `verifiedAt` in (now − 7 d, now + 5 min]; `nightKey` format; strings ≤ 128. update, delete: never |
-| `memories` | the owner; public with `hidden == false`; friends with `isAcceptedFriend`; squad with `inSquad`; non-private with `linked` | create: the owner; valid fields; URLs in this bucket under `memories%2F{uid}%2F`; `ownerPhoto` null, this bucket's `avatars%2F{uid}.jpg` URL or a `https://lh3.googleusercontent.com/` URL; squad visibility needs `inSquad(squadId)`; `likeCount == 0`; `hidden == false`; `createdAt == request.time`; `visits/{uid}_{venueKey}_{nightKey}` exists with `arrivedAt ≤ now − 15 min`. update: the owner changes only `visibility`, the URLs or `squadId`, with the create checks rerun on them; or `likeCount` +1 when `likes/{me}` is absent before and present after (`existsAfter`), −1 the reverse. Clients never change `hidden`. delete: the owner |
+| `memories` | the owner; public with `hidden == false`; friends with `isAcceptedFriend`; squad with `inSquad`; non-private with `linked` | create: the owner; valid fields; URLs in this bucket under `memories%2F{uid}%2F`; `ownerPhoto` null, this bucket's `avatars%2F{uid}.jpg` URL or a `https://lh3.googleusercontent.com/` URL; squad visibility needs `inSquad(squadId)`; `likeCount == 0`; `hidden == false`; `people` absent or `solo`/`crew`; `createdAt == request.time`; `visits/{uid}_{venueKey}_{nightKey}` exists with `arrivedAt ≤ now − 15 min`. update: the owner changes only `visibility`, the URLs or `squadId`, with the create checks rerun on them; or `likeCount` +1 when `likes/{me}` is absent before and present after (`existsAfter`), −1 the reverse. Clients never change `hidden`. delete: the owner |
 | `memories/*/likes/{uid}` | your own | create or delete your own, together with the ±1; public, non-hidden photos only; never your own photo |
 | `nightInvites` | get: signed in | create: the owner, with `expiresAt ≤ now + 10 min`; delete: the owner, or the scanner in the batch that creates the link (`getAfter` of that link carries this token); list, update: never |
 | `nightLinks` | the two participants | create: the invite named by `token` (read with `get`) hasn't expired, its owner is the other user, its `nightKey` matches, the id matches, and the same batch deletes it (`!existsAfter`); delete: either participant; update: never |
@@ -418,7 +419,7 @@ Goal: plan lines follow streets and leg labels show real travel times. Today's d
   - Download URLs carry a token and bypass Storage rules. Privacy therefore depends on who can read the memory doc, and `setVisibility` deletes the old file so the old URL stops working.
   - shortcut: friend and squad files can be fetched by any signed-in user who has their path. Move to signed URLs if that matters.
 - **Indexes** (`firestore.indexes.json`; keep every existing entry, because an index deploy replaces the whole set):
-  - `memories`: `(visibility, hidden, venueKey, createdAt ↓)`, `(visibility, hidden, createdAt ↓)`, `(ownerId, visibility, createdAt ↓)`, `(squadId, visibility, createdAt ↓)`, `(ownerId, createdAt ↓)`.
+  - `memories`: `(visibility, hidden, venueKey, createdAt ↓)`, `(visibility, hidden, createdAt ↓)`, `(ownerId, visibility, createdAt ↓)`, `(squadId, visibility, createdAt ↓)`, `(ownerId, createdAt ↓)`, `(ownerId, nightKey)` (Wrapped's own photos for a period, `ownPeriodPhotos`; already in the file).
   - A TTL override on `nightInvites.expiresAt` (`ttl: true`, `indexes: []`).
   - Equality-only visit queries, and the functions' range queries on `nightKey` and `createdAt`, use the automatic single-field indexes.
 

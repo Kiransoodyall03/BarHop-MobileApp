@@ -4,6 +4,7 @@
 import { arrayRemove, arrayUnion, collection, doc, getDoc, getDocs, query, setDoc, where } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { friendUidOf, type FriendshipWithId } from '../types';
+import { periodNightRange, photoPages, type People } from '../utils/wrappedPhotos';
 import { applyHiddenToFences, flushVisitQueue, readFences, readHidden, readVisitState, rescheduleMorningAfter, saveHiddenLocally } from './visitService';
 
 const CREW_MAX = 5;
@@ -24,6 +25,7 @@ export interface CardPhoto {
   venueName: string;
   nightKey: string;
   likeCount: number;
+  people?: People;
 }
 
 export interface NightRecap {
@@ -56,11 +58,14 @@ export interface MemoryDoc {
   nightKey: string;
   likeCount?: number;
   hidden?: boolean;
+  /** Set when posting: "Just me" or "With my crew" (slice B, step 9). Absent on older photos. */
+  people?: People;
 }
 
 const toPhoto = (id: string, m: MemoryDoc): CardPhoto => ({
   memoryId: id, backUrl: m.backUrl, frontUrl: m.frontUrl, venueKey: m.venueKey,
   venueName: m.venueName, nightKey: m.nightKey, likeCount: m.likeCount ?? 0,
+  ...(m.people === 'solo' || m.people === 'crew' ? { people: m.people } : {}),
 });
 
 // Private and hidden photos never reach a card.
@@ -81,6 +86,16 @@ export async function ownNightPhotos(uid: string, nightKey: string, venueKey?: s
   return snap.docs
     .map((d) => ({ id: d.id, m: d.data() as MemoryDoc }))
     .filter(({ m }) => cardable(m) && (!venueKey || m.venueKey === venueKey))
+    .map(({ id, m }) => toPhoto(id, m));
+}
+
+/** Your own non-private photos from a Wrapped period (index: memories ownerId + nightKey). */
+export async function ownPeriodPhotos(uid: string, period: string): Promise<CardPhoto[]> {
+  const [from, to] = periodNightRange(period);
+  const snap = await getDocs(query(collection(db, 'memories'), where('ownerId', '==', uid), where('nightKey', '>=', from), where('nightKey', '<=', to)));
+  return snap.docs
+    .map((d) => ({ id: d.id, m: d.data() as MemoryDoc }))
+    .filter(({ m }) => cardable(m))
     .map(({ id, m }) => toPhoto(id, m));
 }
 
@@ -163,12 +178,16 @@ export async function viewWrapped(
   uid: string,
   w: WrappedDoc,
   friends: FriendshipWithId[],
-): Promise<{ doc: WrappedDoc; topPhoto: CardPhoto | null }> {
+): Promise<{ doc: WrappedDoc; topPhoto: CardPhoto | null; photos: ReturnType<typeof photoPages<CardPhoto>> }> {
   const hidden = await readHidden();
   const friendUids = new Set(friends.map((f) => friendUidOf(f, uid)));
-  const photo = w.topPhoto ? await ownPhoto(uid, w.topPhoto.memoryId) : null;
-  const topPhoto =
-    photo && !hidden.venues.includes(photo.venueKey) && !hidden.nights.includes(photo.nightKey) ? photo : null;
+  const shownPhoto = (p: CardPhoto) => !hidden.venues.includes(p.venueKey) && !hidden.nights.includes(p.nightKey);
+  // Read live, like the top photo: a photo made private, hidden or deleted since the build drops out.
+  const [photo, own] = await Promise.all([
+    w.topPhoto ? ownPhoto(uid, w.topPhoto.memoryId) : null,
+    ownPeriodPhotos(uid, w.period).catch((e) => (console.warn('[recapService] period photos failed:', e), [])),
+  ]);
+  const topPhoto = photo && shownPhoto(photo) ? photo : null;
   // Nights hidden after the build drop out here; the year is never rebuilt.
   // shortcut: deep stats, persona and percentiles keep a hidden night until the next rebuild; store per-night stats if users notice.
   const shown = (keys: string[] | undefined) => (keys ? keys.filter((n) => !hidden.nights.includes(n)) : undefined);
@@ -181,6 +200,7 @@ export async function viewWrapped(
   return {
     doc: { ...w, nights: shown(w.nightKeys)?.length ?? w.nights, topVenues, crew },
     topPhoto,
+    photos: photoPages(own.filter(shownPhoto)),
   };
 }
 

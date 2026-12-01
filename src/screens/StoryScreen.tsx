@@ -3,7 +3,7 @@
 // Design: one bold colourway per slide, huge type, geometric edge art, light
 // entrance motion, auto-advance. Each slide is one shareable 9:16 card.
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -29,6 +29,10 @@ import {
   type CrewMember,
   type WrappedDoc,
 } from '../services/recapService';
+import type { photoPages } from '../utils/wrappedPhotos';
+
+type PhotoPages = ReturnType<typeof photoPages<CardPhoto>>;
+const NO_PHOTOS: PhotoPages = { solo: [], crew: [], collage: [] };
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Story'>;
 
@@ -63,6 +67,8 @@ const rise = (delay: number) => FadeInDown.duration(550).delay(delay);
 // the tap before the card's own tap (which steps the story), so images never
 // skip a slide. It looks the same in the shared image.
 const ZoomContext = createContext<((uri: string) => void) | null>(null);
+// Swiping a photo strip holds the story on that slide until the next tap.
+const HoldContext = createContext<() => void>(() => {});
 
 function Zoomable({ uri, style, children }: { uri?: string | null; style?: StyleProp<ViewStyle>; children: React.ReactNode }) {
   const zoom = useContext(ZoomContext);
@@ -171,6 +177,65 @@ function Photo({ p, u, w, settled }: { p: CardPhoto; u: number; w: number; settl
   );
 }
 
+// The main selfie and up to 3 more, swiped sideways. The next one peeks in at
+// the right edge so the strip reads as swipeable; a share captures the one showing.
+function SwipePhotos({ c, u, photos, settled }: { c: Colourway; u: number; photos: CardPhoto[]; settled: () => void }) {
+  const hold = useContext(HoldContext);
+  const [page, setPage] = useState(0);
+  const lane = u * 82; // the card's content width
+  const w = photos.length > 1 ? u * 72 : u * 76;
+  const gap = u * 3;
+  const shown = photos[Math.min(page, photos.length - 1)];
+  return (
+    <Animated.View entering={ZoomIn.duration(600).delay(250)} style={{ alignSelf: 'center', width: lane }}>
+      <ScrollView
+        horizontal
+        scrollEnabled={photos.length > 1}
+        showsHorizontalScrollIndicator={false}
+        snapToInterval={w + gap}
+        decelerationRate="fast"
+        onScrollBeginDrag={hold}
+        onMomentumScrollEnd={(e) => setPage(Math.round(e.nativeEvent.contentOffset.x / (w + gap)))}
+        contentContainerStyle={photos.length > 1 ? { paddingRight: lane - w - gap } : { width: lane, justifyContent: 'center' }}
+      >
+        {photos.map((p, i) => (
+          <Zoomable key={p.memoryId} uri={p.frontUrl} style={{ marginRight: i < photos.length - 1 ? gap : 0 }}>
+            <CardImage uri={p.frontUrl} style={{ width: w, height: (w * 4) / 3, borderRadius: u * 2 }} onSettled={settled} />
+          </Zoomable>
+        ))}
+      </ScrollView>
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: u * 2.5 }}>
+        <Text style={{ flex: 1, color: c.ink, fontSize: u * 3.6, fontWeight: '800' }} numberOfLines={1}>
+          {`${shown.venueName} · ${nightLabel(shown.nightKey)}`}
+        </Text>
+        {photos.length > 1
+          ? photos.map((p, i) => (
+              <View key={p.memoryId} style={{ width: u * 2, height: u * 2, borderRadius: u, marginLeft: u * 1.2, backgroundColor: c.ink, opacity: i === page ? 1 : 0.35 }} />
+            ))
+          : null}
+      </View>
+    </Animated.View>
+  );
+}
+
+// Up to 9 of your best selfies: 2x2 for four, otherwise rows of three.
+function Collage({ u, photos, settled }: { u: number; photos: CardPhoto[]; settled: () => void }) {
+  const cols = photos.length === 4 ? 2 : 3;
+  const gap = cols === 2 ? u * 3 : u * 2.4;
+  const w = cols === 2 ? u * 36 : (u * 82 - gap * 2) / 3;
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: gap, rowGap: gap, width: u * 82, alignSelf: 'center' }}>
+      {photos.map((p, i) => (
+        <Animated.View key={p.memoryId} entering={ZoomIn.duration(450).delay(250 + i * 90)}>
+          <Zoomable uri={p.frontUrl}>
+            <CardImage uri={p.frontUrl} style={{ width: w, height: (w * 4) / 3, borderRadius: u * 1.5 }} onSettled={settled} />
+          </Zoomable>
+        </Animated.View>
+      ))}
+    </View>
+  );
+}
+
 // At most 4 faces (3 and "+N" when more), on one row, so a busy card never wraps into its footer.
 function CrewRow({ c, u, crew }: { c: Colourway; u: number; crew: CrewMember[] }) {
   const shown = crew.length > 4 ? crew.slice(0, 3) : crew;
@@ -234,7 +299,7 @@ const nightRows = (venues: { venueKey: string; name: string }[]): RankRow[] =>
   (venues.length <= 3 ? venues : venues.slice(0, 2)).map((v) => ({ key: v.venueKey, title: v.name }))
     .concat(venues.length > 3 ? [{ key: 'more', title: `+ ${venues.length - 2} more` }] : []);
 
-function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, firstName: string): Slide[] {
+function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, pages: PhotoPages, isPro: boolean, firstName: string): Slide[] {
   const annual = w.period.length === 4;
   const label = periodLabel(w.period);
   const topVenue = w.topVenues[0];
@@ -308,6 +373,33 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
           render: (c, u) => <Headline c={c} u={u} size={8} text="Your most-liked photo lands here" sub="Post a public photo at a venue next time you're out." />,
         },
   );
+  // Your own selfies only, picked by likes. A page with nothing to show is left out.
+  const swipePage = (key: string, art: ArtVariant, title: string, photos: CardPhoto[]): Slide => ({
+    key,
+    art,
+    images: photos.length,
+    render: (c, u, s) => (
+      <>
+        <Animated.Text entering={rise(100)} style={{ color: c.ink, fontSize: u * 7.5, fontWeight: '900', marginBottom: u * 4 }}>{title}</Animated.Text>
+        <SwipePhotos c={c} u={u} photos={photos} settled={s} />
+      </>
+    ),
+  });
+  if (pages.solo.length) slides.push(swipePage('me-photos', 'coasters', `Just you, out in ${label}`, pages.solo));
+  if (pages.crew.length) slides.push(swipePage('crew-photos', 'fizz', 'You and the crew', pages.crew));
+  if (pages.collage.length) {
+    slides.push({
+      key: 'collage',
+      art: 'spill',
+      images: pages.collage.length,
+      render: (c, u, s) => (
+        <>
+          <Animated.Text entering={rise(100)} style={{ color: c.ink, fontSize: u * 7.5, fontWeight: '900', textAlign: 'center', marginBottom: u * 4 }}>{`Your best of ${label}`}</Animated.Text>
+          <Collage u={u} photos={pages.collage} settled={s} />
+        </>
+      ),
+    });
+  }
   if (w.crew.length) {
     slides.push({
       key: 'crew',
@@ -437,6 +529,8 @@ export default function StoryScreen({ navigation, route }: Props) {
   const [upsell, setUpsell] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [zoomUri, setZoomUri] = useState<string | null>(null);
+  const [held, setHeld] = useState(false);
+  const holdSlide = useCallback(() => setHeld(true), []);
   const cardRef = useRef<View>(null);
 
   // Friendship snapshots replace the array on every update (a push-token refresh,
@@ -489,12 +583,12 @@ export default function StoryScreen({ navigation, route }: Props) {
           ),
         }]);
       }
-      if (__DEV__ && id.startsWith('sample')) return setSlides(wrappedSlides(sampleWrapped(kind === 'year'), null, isPro, firstName));
+      if (__DEV__ && id.startsWith('sample')) return setSlides(wrappedSlides(sampleWrapped(kind === 'year'), null, NO_PHOTOS, isPro, firstName));
       markRecapSeen(`${kind}:${id}`);
       const w = await readWrapped(uid, id);
       if (!w) return setSlides([]);
       const view = await viewWrapped(uid, w, friends);
-      setSlides(wrappedSlides(view.doc, view.topPhoto, isPro, firstName));
+      setSlides(wrappedSlides(view.doc, view.topPhoto, view.photos, isPro, firstName));
     } catch (error) {
       console.warn('[StoryScreen] load failed:', error);
       setSlides([]);
@@ -525,9 +619,10 @@ export default function StoryScreen({ navigation, route }: Props) {
   // Entrance gate and auto-advance, restarted on every slide. Paused while the
   // share sheet or the upsell is open; the summary slide waits for the user.
   const progress = useSharedValue(0);
-  const paused = sharing || upsell || zoomUri !== null;
+  const paused = sharing || upsell || zoomUri !== null || held;
   useEffect(() => {
     setEntered(false);
+    setHeld(false);
     const t = setTimeout(() => setEntered(true), ENTRANCE_MS);
     return () => clearTimeout(t);
   }, [slide?.key]);
@@ -613,6 +708,7 @@ export default function StoryScreen({ navigation, route }: Props) {
               labelled Previous / Next controls. */}
           <Pressable onPress={() => step(1)} accessible={false}>
           <ZoomContext.Provider value={setZoomUri}>
+          <HoldContext.Provider value={holdSlide}>
           {/* key remounts the card, so every slide replays its entrance motion. */}
           <ShareCard key={`${slide.key}:${activeTheme}`} ref={cardRef} colourway={c} art={slide.art} watermark={!isPro || watermark} width={cardW}>
             {(cc, u) =>
@@ -626,6 +722,7 @@ export default function StoryScreen({ navigation, route }: Props) {
               )
             }
           </ShareCard>
+          </HoldContext.Provider>
           </ZoomContext.Provider>
           </Pressable>
           {/* Narrow edge strips, clear of the images: left goes back, right goes forward. */}

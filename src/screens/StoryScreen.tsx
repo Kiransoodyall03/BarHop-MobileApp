@@ -283,7 +283,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
       images: 0,
       render: (c, u, s) => (
         <Ranked c={c} u={u} settled={s} title="Your crew"
-          rows={w.crew.map((m) => ({ key: m.uid, title: m.name, sub: m.nightKeys ? `${m.nightKeys.length} nights together` : undefined, uri: m.photo, person: true }))} />
+          rows={w.crew.map((m) => ({ key: m.uid, title: m.name, sub: m.nightKeys ? `${m.nightKeys.length} ${m.nightKeys.length === 1 ? 'night' : 'nights'} together` : undefined, uri: m.photo, person: true }))} />
       ),
     });
   }

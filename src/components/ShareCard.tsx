@@ -6,7 +6,9 @@ import React, { forwardRef, useMemo } from 'react';
 import { Image, StyleSheet, Text, View, type ImageStyle, type StyleProp } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import Svg, { Rect } from 'react-native-svg';
+import QRCode from 'react-native-qrcode-svg';
 import BarHopLogo from './BarHopLogo';
+import { PLAY_STORE_URL } from '../utils/links';
 
 export interface Colourway {
   bg: string;
@@ -79,11 +81,17 @@ const ShareCard = forwardRef<View, ShareCardProps>(function ShareCard({ colourwa
       </View>
       {watermark ? (
         // A chip in the slide's own colour, so the footer reads even where it sits on the art.
-        <View style={[styles.footer, { marginBottom: unit * 4, backgroundColor: c.bg, borderRadius: unit * 3, paddingHorizontal: unit * 4, paddingVertical: unit * 2 }]}>
-          <BarHopLogo width={unit * 24} onDark={c.dark} />
-          <Text style={{ color: c.ink, fontSize: unit * 3, fontWeight: '800', marginTop: unit * 1, opacity: 0.85 }}>
-            Get BarHop on Google Play
-          </Text>
+        <View style={[styles.footer, { marginBottom: unit * 4, backgroundColor: c.bg, borderRadius: unit * 3, paddingHorizontal: unit * 3, paddingVertical: unit * 2 }]}>
+          {/* Black on a white tile whatever the slide colour: scanners need the contrast. */}
+          <View style={{ backgroundColor: '#FFFFFF', borderRadius: unit * 1.2, padding: unit * 1 }}>
+            <QRCode value={PLAY_STORE_URL} size={unit * 13} color="#000000" backgroundColor="#FFFFFF" ecl="M" />
+          </View>
+          <View style={{ marginLeft: unit * 3, alignItems: 'flex-start' }}>
+            <BarHopLogo width={unit * 24} onDark={c.dark} />
+            <Text style={{ color: c.ink, fontSize: unit * 3, fontWeight: '800', marginTop: unit * 1, opacity: 0.85 }}>
+              Scan to get BarHop on Google Play
+            </Text>
+          </View>
         </View>
       ) : null}
     </View>
@@ -183,6 +191,6 @@ export function CardImage({
 const styles = StyleSheet.create({
   card: { overflow: 'hidden' },
   content: { flex: 1, justifyContent: 'center' },
-  footer: { alignItems: 'center', alignSelf: 'center' },
+  footer: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center' },
   missing: { backgroundColor: 'rgba(127,127,127,0.35)' },
 });

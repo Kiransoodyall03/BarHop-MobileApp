@@ -76,7 +76,7 @@ const ShareCard = forwardRef<View, ShareCardProps>(function ShareCard({ colourwa
       <Animated.View entering={FadeIn.duration(700)} style={StyleSheet.absoluteFill} pointerEvents="none">
         <EdgeArt variant={art} c={c} width={width} height={height} />
       </Animated.View>
-      <View style={[styles.content, { paddingHorizontal: unit * 9, paddingTop: unit * 24, paddingBottom: unit * 6 }]}>
+      <View style={[styles.content, { paddingHorizontal: unit * 9, paddingTop: unit * 20, paddingBottom: unit * 5 }]}>
         {children(c, unit)}
       </View>
       {watermark ? (

@@ -2,8 +2,8 @@
 // Params are contract 2: slice B opens it with kind 'photo' or 'bundle' only.
 // Design: one bold colourway per slide, huge type, geometric edge art, light
 // entrance motion, auto-advance. Each slide is one shareable 9:16 card.
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Image, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -58,6 +58,22 @@ const pct = (v: number) => `${Math.max(1, Math.round((1 - v) * 100))}%`; // shar
 
 const rise = (delay: number) => FadeInDown.duration(550).delay(delay);
 
+// ── Tap to enlarge ─────────────────────────────────────────────────────────
+// Any image on a slide opens full screen when tapped. The inner Pressable takes
+// the tap before the card's own tap (which steps the story), so images never
+// skip a slide. It looks the same in the shared image.
+const ZoomContext = createContext<((uri: string) => void) | null>(null);
+
+function Zoomable({ uri, style, children }: { uri?: string | null; style?: StyleProp<ViewStyle>; children: React.ReactNode }) {
+  const zoom = useContext(ZoomContext);
+  if (!uri || !zoom) return style ? <View style={style}>{children}</View> : <>{children}</>;
+  return (
+    <Pressable style={style} onPress={() => zoom(uri)} accessibilityRole="imagebutton" accessibilityLabel="Enlarge photo">
+      {children}
+    </Pressable>
+  );
+}
+
 // Counts up to `to` once, as the slide enters.
 function CountUp({ to, style }: { to: number; style: object }) {
   const [n, setN] = useState(0);
@@ -97,7 +113,13 @@ function BigStat({ c, u, value, before, after, sub }: { c: Colourway; u: number;
 
 // A photo or, without one, a coloured tile with the initial.
 function Tile({ c, u, size, uri, label, settled }: { c: Colourway; u: number; size: number; uri?: string | null; label: string; settled: () => void }) {
-  if (uri) return <CardImage uri={uri} style={{ width: u * size, height: u * size, borderRadius: u * 1.2 }} onSettled={settled} />;
+  if (uri) {
+    return (
+      <Zoomable uri={uri}>
+        <CardImage uri={uri} style={{ width: u * size, height: u * size, borderRadius: u * 1.2 }} onSettled={settled} />
+      </Zoomable>
+    );
+  }
   return (
     <View style={{ width: u * size, height: u * size, borderRadius: u * 1.2, backgroundColor: c.a, alignItems: 'center', justifyContent: 'center' }}>
       <Text style={{ color: c.bg, fontSize: u * size * 0.45, fontWeight: '900' }}>{initialsOf(label).slice(0, 1)}</Text>
@@ -112,12 +134,14 @@ function Ranked({ c, u, title, rows, settled }: { c: Colourway; u: number; title
     <View>
       <Animated.Text entering={rise(100)} style={{ color: c.ink, fontSize: u * 7.5, fontWeight: '900', marginBottom: u * 5 }}>{title}</Animated.Text>
       {rows.map((r, i) => (
-        <Animated.View key={r.key} entering={rise(300 + i * 140)} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: u * 3.5 }}>
+        <Animated.View key={r.key} entering={rise(300 + i * 140)} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: u * 3 }}>
           <Text style={{ color: c.ink, fontSize: u * 7, fontWeight: '900', width: u * 9 }}>{i + 1}</Text>
           {r.person ? (
-            <Avatar photoURL={r.uri ?? null} initials={initialsOf(r.title)} seed={r.key} size={u * 13} />
+            <Zoomable uri={r.uri}>
+              <Avatar photoURL={r.uri ?? null} initials={initialsOf(r.title)} seed={r.key} size={u * 16} />
+            </Zoomable>
           ) : (
-            <Tile c={c} u={u} size={13} uri={r.uri} label={r.title} settled={settled} />
+            <Tile c={c} u={u} size={16} uri={r.uri} label={r.title} settled={settled} />
           )}
           <View style={{ flex: 1, marginLeft: u * 3.5 }}>
             <Text style={{ color: c.ink, fontSize: u * 4.6, fontWeight: '900' }} numberOfLines={1}>{r.title}</Text>
@@ -133,12 +157,16 @@ function Ranked({ c, u, title, rows, settled }: { c: Colourway; u: number; title
 function Photo({ p, u, w, settled }: { p: CardPhoto; u: number; w: number; settled: () => void }) {
   return (
     <Animated.View entering={ZoomIn.duration(600).delay(250)} style={{ width: w, height: (w * 4) / 3, alignSelf: 'center' }}>
-      <CardImage uri={p.backUrl} style={{ width: w, height: (w * 4) / 3, borderRadius: u * 2 }} onSettled={settled} />
-      <CardImage
-        uri={p.frontUrl}
-        style={{ position: 'absolute', top: u * 2, left: u * 2, width: w * 0.3, height: w * 0.4, borderRadius: u * 1.5, borderWidth: u * 0.6, borderColor: '#000' }}
-        onSettled={settled}
-      />
+      <Zoomable uri={p.backUrl}>
+        <CardImage uri={p.backUrl} style={{ width: w, height: (w * 4) / 3, borderRadius: u * 2 }} onSettled={settled} />
+      </Zoomable>
+      <Zoomable uri={p.frontUrl} style={{ position: 'absolute', top: u * 2, left: u * 2 }}>
+        <CardImage
+          uri={p.frontUrl}
+          style={{ width: w * 0.3, height: w * 0.4, borderRadius: u * 1.5, borderWidth: u * 0.6, borderColor: '#000' }}
+          onSettled={settled}
+        />
+      </Zoomable>
     </Animated.View>
   );
 }
@@ -150,12 +178,14 @@ function CrewRow({ c, u, crew }: { c: Colourway; u: number; crew: CrewMember[] }
     <Animated.View entering={rise(500)} style={{ flexDirection: 'row', justifyContent: 'center' }}>
       {shown.map((m) => (
         <View key={m.uid} style={{ alignItems: 'center', width: u * 20 }}>
-          <Avatar photoURL={m.photo} initials={initialsOf(m.name)} seed={m.uid} size={u * 13} />
+          <Zoomable uri={m.photo}>
+            <Avatar photoURL={m.photo} initials={initialsOf(m.name)} seed={m.uid} size={u * 15} />
+          </Zoomable>
           <Text style={{ color: c.ink, fontSize: u * 3.4, fontWeight: '800', marginTop: u * 1.2 }} numberOfLines={1}>{m.name}</Text>
         </View>
       ))}
       {shown.length < crew.length ? (
-        <View style={{ width: u * 20, height: u * 13, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ width: u * 20, height: u * 15, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ color: c.ink, fontSize: u * 5, fontWeight: '900' }}>+{crew.length - shown.length}</Text>
         </View>
       ) : null}
@@ -171,8 +201,8 @@ const photoSlide = (p: CardPhoto): Slide => ({
   images: 2,
   render: (c, u, s) => (
     <>
-      <Photo p={p} u={u} w={u * 68} settled={s} />
-      <View style={{ marginTop: u * 6 }}>
+      <Photo p={p} u={u} w={u * 78} settled={s} />
+      <View style={{ marginTop: u * 4 }}>
         <Headline c={c} u={u} text={p.venueName} sub={nightLabel(p.nightKey)} delay={450} size={8} />
       </View>
     </>
@@ -186,10 +216,12 @@ const bundleSlide = (photos: CardPhoto[]): Slide => ({
   render: (c, u, s) => (
     <>
       <Headline c={c} u={u} text={photos[0].venueName} sub={nightLabel(photos[0].nightKey)} size={8} />
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginTop: u * 6 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginTop: u * 4 }}>
         {photos.map((p, i) => (
           <Animated.View key={p.memoryId} entering={ZoomIn.duration(450).delay(300 + i * 120)}>
-            <CardImage uri={p.backUrl} style={{ width: u * 39, height: u * 52, borderRadius: u * 2, marginBottom: u * 3 }} onSettled={s} />
+            <Zoomable uri={p.backUrl}>
+              <CardImage uri={p.backUrl} style={{ width: u * 40.5, height: u * 54, borderRadius: u * 2, marginBottom: u * 1 }} onSettled={s} />
+            </Zoomable>
           </Animated.View>
         ))}
       </View>
@@ -235,9 +267,9 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
       render: (c, u, s) => (
         <>
           <Animated.View entering={ZoomIn.duration(600).delay(150)} style={{ alignSelf: 'center' }}>
-            <Tile c={c} u={u} size={56} uri={topVenue.photo} label={topVenue.name} settled={s} />
+            <Tile c={c} u={u} size={70} uri={topVenue.photo} label={topVenue.name} settled={s} />
           </Animated.View>
-          <View style={{ marginTop: u * 7 }}>
+          <View style={{ marginTop: u * 5 }}>
             <Headline c={c} u={u} size={7.5} delay={450} text={`Your top spot was ${topVenue.name}`}
               sub={`${topVenue.nights} ${topVenue.nights === 1 ? 'night' : 'nights'} there. They know your order.`} />
           </View>
@@ -262,8 +294,8 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
           images: 2,
           render: (c, u, s) => (
             <>
-              <Photo p={top} u={u} w={u * 58} settled={s} />
-              <View style={{ marginTop: u * 6 }}>
+              <Photo p={top} u={u} w={u * 70} settled={s} />
+              <View style={{ marginTop: u * 4 }}>
                 <Headline c={c} u={u} size={7} delay={450} text={`Your most-liked photo got ${top.likeCount} likes`} sub={top.venueName} />
               </View>
             </>
@@ -337,7 +369,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, isPro: boolean, fir
       <>
         {topVenue ? (
           <Animated.View entering={ZoomIn.duration(500).delay(100)} style={{ alignSelf: 'center', marginBottom: u * 6 }}>
-            <Tile c={c} u={u} size={42} uri={topVenue.photo} label={topVenue.name} settled={s} />
+            <Tile c={c} u={u} size={50} uri={topVenue.photo} label={topVenue.name} settled={s} />
           </Animated.View>
         ) : null}
         <Animated.View entering={rise(300)} style={{ flexDirection: 'row' }}>
@@ -404,6 +436,7 @@ export default function StoryScreen({ navigation, route }: Props) {
   const [watermark, setWatermark] = useState(true);
   const [upsell, setUpsell] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [zoomUri, setZoomUri] = useState<string | null>(null);
   const cardRef = useRef<View>(null);
 
   // Friendship snapshots replace the array on every update (a push-token refresh,
@@ -450,7 +483,7 @@ export default function StoryScreen({ navigation, route }: Props) {
                   <Animated.Text key={r.key} entering={rise(350 + i * 120)} style={{ color: c.ink, fontSize: u * 5.4, fontWeight: '900', textAlign: 'center', marginBottom: u * 1.2 }} numberOfLines={1}>{r.title}</Animated.Text>
                 ))}
               </View>
-              {photo ? <View style={{ marginVertical: u * 4 }}><Photo p={photo} u={u} w={u * (night.crew.length ? 34 : 48)} settled={s} /></View> : null}
+              {photo ? <View style={{ marginVertical: u * 4 }}><Photo p={photo} u={u} w={u * (night.crew.length ? 38 : 54)} settled={s} /></View> : null}
               {night.crew.length ? <CrewRow c={c} u={u} crew={night.crew} /> : null}
             </>
           ),
@@ -492,7 +525,7 @@ export default function StoryScreen({ navigation, route }: Props) {
   // Entrance gate and auto-advance, restarted on every slide. Paused while the
   // share sheet or the upsell is open; the summary slide waits for the user.
   const progress = useSharedValue(0);
-  const paused = sharing || upsell;
+  const paused = sharing || upsell || zoomUri !== null;
   useEffect(() => {
     setEntered(false);
     const t = setTimeout(() => setEntered(true), ENTRANCE_MS);
@@ -574,6 +607,12 @@ export default function StoryScreen({ navigation, route }: Props) {
         </View>
       ) : (
         <View style={[styles.fill, styles.center]}>
+          {/* Tapping the card steps forward. Images inside are their own Pressables,
+              so a tap on one enlarges it instead. accessible={false} keeps those image
+              buttons reachable by screen readers; the edge strips below are the
+              labelled Previous / Next controls. */}
+          <Pressable onPress={() => step(1)} accessible={false}>
+          <ZoomContext.Provider value={setZoomUri}>
           {/* key remounts the card, so every slide replays its entrance motion. */}
           <ShareCard key={`${slide.key}:${activeTheme}`} ref={cardRef} colourway={c} art={slide.art} watermark={!isPro || watermark} width={cardW}>
             {(cc, u) =>
@@ -587,9 +626,11 @@ export default function StoryScreen({ navigation, route }: Props) {
               )
             }
           </ShareCard>
-          {/* Tap zones: left goes back, right goes forward. */}
-          <Pressable style={[styles.zone, { left: 0 }]} onPress={() => step(-1)} accessibilityRole="button" accessibilityLabel="Previous" />
-          <Pressable style={[styles.zone, { right: 0 }]} onPress={() => step(1)} accessibilityRole="button" accessibilityLabel="Next" />
+          </ZoomContext.Provider>
+          </Pressable>
+          {/* Narrow edge strips, clear of the images: left goes back, right goes forward. */}
+          <Pressable style={[styles.zone, { left: 0 }]} onPress={() => step(-1)} accessibilityRole="button" accessibilityLabel="Previous slide" />
+          <Pressable style={[styles.zone, { right: 0 }]} onPress={() => step(1)} accessibilityRole="button" accessibilityLabel="Next slide" />
         </View>
       )}
 
@@ -634,6 +675,16 @@ export default function StoryScreen({ navigation, route }: Props) {
         </View>
       ) : null}
 
+      {/* Full-screen view of a tapped image; the story is paused until it closes. */}
+      <Modal visible={zoomUri !== null} transparent animationType="fade" onRequestClose={() => setZoomUri(null)}>
+        <Pressable style={styles.lightbox} onPress={() => setZoomUri(null)} accessibilityRole="button" accessibilityLabel="Close photo">
+          {zoomUri ? <Image source={{ uri: zoomUri }} style={styles.lightboxImage} resizeMode="contain" accessibilityIgnoresInvertColors /> : null}
+          <View style={[styles.lightboxClose, { top: insets.top + 12 }]}>
+            <Ionicons name="close" size={28} color="#FFFFFF" />
+          </View>
+        </Pressable>
+      </Modal>
+
       <ProUpsellModal
         visible={upsell}
         title="Make your cards yours"
@@ -655,11 +706,14 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { alignItems: 'center', justifyContent: 'center' },
   empty: { color: '#BBBBBB', fontSize: 16 },
-  zone: { position: 'absolute', top: 0, bottom: 0, width: '35%' },
   bottomBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingTop: 10 },
   side: { flex: 1, flexDirection: 'row' },
   iconButton: { padding: 8 },
   share: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFFFF', borderRadius: 999, paddingVertical: 11, paddingHorizontal: 20 },
   shareText: { color: '#0A0A0A', fontWeight: '800', fontSize: 15 },
   dim: { opacity: 0.5 },
+  zone: { position: 'absolute', top: 0, bottom: 0, width: '16%' },
+  lightbox: { flex: 1, backgroundColor: 'rgba(0,0,0,0.95)', alignItems: 'center', justifyContent: 'center' },
+  lightboxImage: { width: '100%', height: '85%' },
+  lightboxClose: { position: 'absolute', right: 16 },
 });

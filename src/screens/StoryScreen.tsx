@@ -3,7 +3,7 @@
 // Design: one bold colourway per slide, huge type, geometric edge art, light
 // entrance motion, auto-advance. Each slide is one shareable 9:16 card.
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -29,7 +29,7 @@ import {
   type CrewMember,
   type WrappedDoc,
 } from '../services/recapService';
-import type { photoPages } from '../utils/wrappedPhotos';
+import { photoPages } from '../utils/wrappedPhotos';
 
 type PhotoPages = ReturnType<typeof photoPages<CardPhoto>>;
 const NO_PHOTOS: PhotoPages = { solo: [], crew: [], collage: [] };
@@ -37,7 +37,14 @@ const NO_PHOTOS: PhotoPages = { solo: [], crew: [], collage: [] };
 type Props = NativeStackScreenProps<RootStackParamList, 'Story'>;
 
 const SLIDE_MS = 6500; // auto-advance; a tap skips
-const ENTRANCE_MS = 1300; // Share waits for the entrance motion, so the image is the finished frame
+const ENTRANCE_MS = 1500; // Share waits for the entrance motion, so the image is the finished frame
+
+interface HideOption {
+  kind: 'venues' | 'nights';
+  key: string;
+  label: string;
+}
+const hideVenue = (v: { venueKey: string; name: string }): HideOption => ({ kind: 'venues', key: v.venueKey, label: `Hide ${v.name}` });
 
 interface Slide {
   key: string;
@@ -47,7 +54,8 @@ interface Slide {
   locked?: boolean;
   /** The summary slide ends the story with Share + Replay instead of auto-advancing. */
   final?: boolean;
-  hide?: { kind: 'venues' | 'nights'; key: string; label: string };
+  /** What this slide can hide; several open a picker. */
+  hides?: HideOption[];
   render: (c: Colourway, u: number, settled: () => void) => React.ReactNode;
 }
 
@@ -97,10 +105,10 @@ function CountUp({ to, style }: { to: number; style: object }) {
 
 // ── Slide parts ────────────────────────────────────────────────────────────
 
-function Headline({ c, u, text, sub, delay = 150, size = 9 }: { c: Colourway; u: number; text: string; sub?: string; delay?: number; size?: number }) {
+function Headline({ c, u, text, sub, delay = 150, size = 9, lines }: { c: Colourway; u: number; text: string; sub?: string; delay?: number; size?: number; lines?: number }) {
   return (
     <Animated.View entering={rise(delay)} style={{ alignItems: 'center' }}>
-      <Text style={{ color: c.ink, fontSize: u * size, fontWeight: '900', textAlign: 'center', lineHeight: u * size * 1.1, letterSpacing: -u * 0.15 }}>{text}</Text>
+      <Text style={{ color: c.ink, fontSize: u * size, fontWeight: '900', textAlign: 'center', lineHeight: u * size * 1.1, letterSpacing: -u * 0.15 }} numberOfLines={lines}>{text}</Text>
       {sub ? <Text style={{ color: c.muted, fontSize: u * 4, fontWeight: '600', textAlign: 'center', marginTop: u * 3, lineHeight: u * 5.6 }}>{sub}</Text> : null}
     </Animated.View>
   );
@@ -127,7 +135,7 @@ function Tile({ c, u, size, uri, label, settled }: { c: Colourway; u: number; si
     );
   }
   return (
-    <View style={{ width: u * size, height: u * size, borderRadius: u * 1.2, backgroundColor: c.a, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={{ width: u * size, height: u * size, borderRadius: u * 1.2, backgroundColor: c.ink, alignItems: 'center', justifyContent: 'center' }}>
       <Text style={{ color: c.bg, fontSize: u * size * 0.45, fontWeight: '900' }}>{initialsOf(label).slice(0, 1)}</Text>
     </View>
   );
@@ -281,7 +289,7 @@ const bundleSlide = (photos: CardPhoto[]): Slide => ({
   images: photos.length,
   render: (c, u, s) => (
     <>
-      <Headline c={c} u={u} text={photos[0].venueName} sub={nightLabel(photos[0].nightKey)} size={8} />
+      <Headline c={c} u={u} text={photos[0].venueName} sub={nightLabel(photos[0].nightKey)} size={8} lines={1} />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginTop: u * 4 }}>
         {photos.map((p, i) => (
           <Animated.View key={p.memoryId} entering={ZoomIn.duration(450).delay(300 + i * 120)}>
@@ -329,7 +337,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, pages: PhotoPages, 
       key: 'top-venue',
       art: 'coasters',
       images: topVenue.photo ? 1 : 0,
-      hide: { kind: 'venues', key: topVenue.venueKey, label: `Hide ${topVenue.name}` },
+      hides: [hideVenue(topVenue)],
       render: (c, u, s) => (
         <>
           <Animated.View entering={ZoomIn.duration(600).delay(150)} style={{ alignSelf: 'center' }}>
@@ -346,6 +354,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, pages: PhotoPages, 
       key: 'venues',
       art: 'route',
       images: w.topVenues.filter((v) => v.photo).length,
+      hides: w.topVenues.map(hideVenue),
       render: (c, u, s) => (
         <Ranked c={c} u={u} settled={s} title="Your top spots"
           rows={w.topVenues.map((v) => ({ key: v.venueKey, title: v.name, sub: `${v.nights} ${v.nights === 1 ? 'night' : 'nights'}`, uri: v.photo }))} />
@@ -362,7 +371,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, pages: PhotoPages, 
             <>
               <Photo p={top} u={u} w={u * 70} settled={s} />
               <View style={{ marginTop: u * 4 }}>
-                <Headline c={c} u={u} size={7} delay={450} text={`Your most-liked photo got ${top.likeCount} likes`} sub={top.venueName} />
+                <Headline c={c} u={u} size={7} delay={450} text={`Your most-liked photo got ${top.likeCount} ${top.likeCount === 1 ? 'like' : 'likes'}`} sub={top.venueName} />
               </View>
             </>
           ),
@@ -508,6 +517,16 @@ function sampleWrapped(annual: boolean): WrappedDoc {
   };
 }
 
+// DEV only: the app icon stands in for every photo, so the photo slides can be previewed offline.
+function samplePhotos(): CardPhoto[] {
+  const uri = Image.resolveAssetSource(require('../../assets/icon.png')).uri;
+  const people: (CardPhoto['people'])[] = ['solo', 'solo', 'solo', 'crew', 'crew', undefined];
+  return people.map((p, i) => ({
+    memoryId: `sample${i}`, backUrl: uri, frontUrl: uri, venueKey: 'a', venueName: 'Hallmark House',
+    nightKey: `2027-11-0${i + 1}`, likeCount: 9 - i, ...(p ? { people: p } : {}),
+  }));
+}
+
 // ── Screen ─────────────────────────────────────────────────────────────────
 
 export default function StoryScreen({ navigation, route }: Props) {
@@ -532,6 +551,9 @@ export default function StoryScreen({ navigation, route }: Props) {
   const [sharing, setSharing] = useState(false);
   const [zoomUri, setZoomUri] = useState<string | null>(null);
   const [held, setHeld] = useState(false);
+  const [hidePicker, setHidePicker] = useState(false);
+  const [screenReader, setScreenReader] = useState(false);
+  const activeTheme = isPro ? theme : 'brand';
   const holdSlide = useCallback(() => setHeld(true), []);
   const cardRef = useRef<View>(null);
 
@@ -541,11 +563,15 @@ export default function StoryScreen({ navigation, route }: Props) {
   friendsRef.current = friends;
   const friendKey = friends.map((f) => f.id).sort().join();
   const loadSeq = useRef(0);
+  const currentKey = useRef<string | undefined>(undefined);
 
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
     const setSlides = (s: Slide[]) => {
-      if (seq === loadSeq.current) setSlidesState(s); // a slower, older load never overwrites a newer one
+      if (seq !== loadSeq.current) return; // a slower, older load never overwrites a newer one
+      setSlidesState(s);
+      const same = s.findIndex((x) => x.key === currentKey.current);
+      if (same >= 0) setIndex(same);
     };
     const friends = friendsRef.current;
     const uid = user?.uid;
@@ -569,7 +595,7 @@ export default function StoryScreen({ navigation, route }: Props) {
           key: 'night',
           art: 'route',
           images: photo ? 2 : 0,
-          hide: { kind: 'nights', key: id, label: 'Hide this night' },
+          hides: [{ kind: 'nights', key: id, label: 'Hide this night' }, ...night.venues.map((v) => hideVenue({ venueKey: v.venueKey, name: v.name }))],
           render: (c, u, s) => (
             <>
               <Animated.Text entering={rise(100)} style={{ color: c.muted, fontSize: u * 3.8, fontWeight: '800', textAlign: 'center' }}>{nightLabel(id).toUpperCase()}</Animated.Text>
@@ -585,7 +611,10 @@ export default function StoryScreen({ navigation, route }: Props) {
           ),
         }]);
       }
-      if (__DEV__ && id.startsWith('sample')) return setSlides(wrappedSlides(sampleWrapped(kind === 'year'), null, NO_PHOTOS, isPro, firstName));
+      if (__DEV__ && id.startsWith('sample')) {
+        const sample = samplePhotos();
+        return setSlides(wrappedSlides(sampleWrapped(kind === 'year'), sample[0], photoPages(sample), isPro, firstName));
+      }
       markRecapSeen(`${kind}:${id}`);
       const w = await readWrapped(uid, id);
       if (!w) return setSlides([]);
@@ -604,6 +633,9 @@ export default function StoryScreen({ navigation, route }: Props) {
   // A reload can drop slides (a friend removed, a venue hidden): stay inside the new list.
   const at = slides ? Math.max(0, Math.min(index, slides.length - 1)) : 0;
   const slide = slides?.[at];
+  currentKey.current = slide?.key;
+  // A one-slide story (photo, bundle, morning-after) waits for the user, like the summary.
+  const last = !!slide && (!!slide.final || slides!.length === 1);
   const ready = !!slide && entered && (settled[slide.key] ?? 0) >= slide.images;
   const onSettled = useCallback(() => {
     if (slide) setSettled((s) => ({ ...s, [slide.key]: (s[slide.key] ?? 0) + 1 }));
@@ -621,23 +653,39 @@ export default function StoryScreen({ navigation, route }: Props) {
   // Entrance gate and auto-advance, restarted on every slide. Paused while the
   // share sheet or the upsell is open; the summary slide waits for the user.
   const progress = useSharedValue(0);
-  const paused = sharing || upsell || zoomUri !== null || held;
+  useEffect(() => {
+    AccessibilityInfo.isScreenReaderEnabled().then(setScreenReader).catch(() => undefined);
+    const sub = AccessibilityInfo.addEventListener('screenReaderChanged', setScreenReader);
+    return () => sub.remove();
+  }, []);
+  const paused = sharing || upsell || zoomUri !== null || held || hidePicker || screenReader;
   useEffect(() => {
     setEntered(false);
     setHeld(false);
     const t = setTimeout(() => setEntered(true), ENTRANCE_MS);
     return () => clearTimeout(t);
-  }, [slide?.key]);
+  }, [slide?.key, activeTheme]);
+  const shown = useRef({ key: '', ms: 0 }); // time this slide has already been on screen
   useEffect(() => {
-    if (!slide || paused || slide.final) {
+    if (!slide || last) {
       cancelAnimation(progress);
       return;
     }
-    progress.value = 0;
-    progress.value = withTiming(1, { duration: SLIDE_MS, easing: Easing.linear });
-    const t = setTimeout(() => step(1), SLIDE_MS);
-    return () => clearTimeout(t);
-  }, [slide?.key, paused, step]);
+    if (shown.current.key !== slide.key) shown.current = { key: slide.key, ms: 0 };
+    if (paused) {
+      cancelAnimation(progress);
+      return;
+    }
+    const left = Math.max(0, SLIDE_MS - shown.current.ms);
+    const began = Date.now();
+    progress.value = shown.current.ms / SLIDE_MS;
+    progress.value = withTiming(1, { duration: left, easing: Easing.linear });
+    const t = setTimeout(() => step(1), left);
+    return () => {
+      clearTimeout(t);
+      shown.current.ms += Date.now() - began;
+    };
+  }, [slide?.key, last, paused, step]);
   const fillStyle = useAnimatedStyle(() => ({ width: `${progress.value * 100}%` }));
 
   async function share() {
@@ -660,9 +708,15 @@ export default function StoryScreen({ navigation, route }: Props) {
   }
 
   function hide() {
-    const h = slide?.hide;
+    const hides = slide?.hides ?? [];
+    if (hides.length === 1) confirmHide(hides[0]);
+    else if (hides.length > 1) setHidePicker(true);
+  }
+
+  function confirmHide(h: HideOption) {
     const uid = user?.uid;
-    if (!h || !uid) return;
+    setHidePicker(false);
+    if (!uid) return;
     setSharing(true); // pauses auto-advance while the alert is up
     Alert.alert(h.label, 'It will be left out of every recap. Undo it in Profile → Hidden from recaps.', [
       { text: 'Cancel', style: 'cancel', onPress: () => setSharing(false) },
@@ -670,7 +724,14 @@ export default function StoryScreen({ navigation, route }: Props) {
         text: 'Hide',
         style: 'destructive',
         onPress: async () => {
-          await hideFromRecaps(uid, h.kind, h.key).catch((e) => console.warn('[StoryScreen] hide failed:', e));
+          try {
+            await hideFromRecaps(uid, h.kind, h.key);
+          } catch (e) {
+            console.warn('[StoryScreen] hide failed:', e);
+            setSharing(false);
+            Alert.alert("Couldn't hide that", 'Try again in a moment.');
+            return;
+          }
           refreshRecaps();
           setSharing(false);
           setIndex(0);
@@ -683,8 +744,9 @@ export default function StoryScreen({ navigation, route }: Props) {
 
   const proOnly = (fn: () => void) => () => (isPro ? fn() : setUpsell(true));
   const themeNames = Object.keys(CARD_THEMES) as CardThemeName[];
-  const activeTheme = isPro ? theme : 'brand';
   const c = colourwayFor(activeTheme, at);
+  // Slide content starts 9% in from the card edge; the strips stop at 8%.
+  const zoneW = (screenW - cardW) / 2 + cardW * 0.08;
 
   return (
     <View style={[styles.root, { paddingTop: insets.top + 6, paddingBottom: insets.bottom + 8 }]}>
@@ -692,7 +754,7 @@ export default function StoryScreen({ navigation, route }: Props) {
         <View style={styles.progress}>
           {(slides ?? []).map((s, i) => (
             <View key={s.key} style={styles.dash}>
-              {i < at ? <View style={[styles.dashFill, { width: '100%' }]} /> : i === at ? <Animated.View style={[styles.dashFill, slide?.final ? { width: '100%' } : fillStyle]} /> : null}
+              {i < at ? <View style={[styles.dashFill, { width: '100%' }]} /> : i === at ? <Animated.View style={[styles.dashFill, last ? { width: '100%' } : fillStyle]} /> : null}
             </View>
           ))}
         </View>
@@ -733,8 +795,8 @@ export default function StoryScreen({ navigation, route }: Props) {
           </ZoomContext.Provider>
           </Pressable>
           {/* Narrow edge strips, clear of the images: left goes back, right goes forward. */}
-          <Pressable style={[styles.zone, { left: 0 }]} onPress={() => step(-1)} accessibilityRole="button" accessibilityLabel="Previous slide" />
-          <Pressable style={[styles.zone, { right: 0 }]} onPress={() => step(1)} accessibilityRole="button" accessibilityLabel="Next slide" />
+          <Pressable style={[styles.zone, { left: 0, width: zoneW }]} onPress={() => step(-1)} accessibilityRole="button" accessibilityLabel="Previous slide" />
+          <Pressable style={[styles.zone, { right: 0, width: zoneW }]} onPress={() => step(1)} accessibilityRole="button" accessibilityLabel="Next slide" />
         </View>
       )}
 
@@ -742,7 +804,10 @@ export default function StoryScreen({ navigation, route }: Props) {
         <View style={styles.bottomBar}>
           <View style={styles.side}>
             <Pressable
-              onPress={proOnly(() => setTheme(themeNames[(themeNames.indexOf(theme) + 1) % themeNames.length]))}
+              onPress={proOnly(() => {
+                setTheme(themeNames[(themeNames.indexOf(theme) + 1) % themeNames.length]);
+                setSettled((s) => ({ ...s, [slide.key]: 0 }));
+              })}
               hitSlop={8} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={`Change colours${isPro ? '' : ', Pro'}`}
             >
               <Ionicons name="color-palette-outline" size={22} color="#FFFFFF" />
@@ -763,14 +828,32 @@ export default function StoryScreen({ navigation, route }: Props) {
                 <Ionicons name="refresh" size={22} color="#FFFFFF" />
               </Pressable>
             ) : null}
-            {slide.hide ? (
-              <Pressable onPress={hide} hitSlop={8} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={slide.hide.label}>
+            {slide.hides?.length ? (
+              <Pressable onPress={hide} hitSlop={8} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={slide.hides.length === 1 ? slide.hides[0].label : 'Hide from recaps'}>
                 <Ionicons name="eye-off-outline" size={22} color="#FFFFFF" />
               </Pressable>
             ) : null}
           </View>
         </View>
       ) : null}
+
+      {/* Pick what to hide when a slide offers more than one thing. */}
+      <Modal visible={hidePicker} transparent animationType="fade" onRequestClose={() => setHidePicker(false)}>
+        <Pressable style={styles.sheetBackdrop} onPress={() => setHidePicker(false)} accessibilityRole="button" accessibilityLabel="Close">
+          <View style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
+            <Text style={styles.sheetTitle}>Hide from recaps</Text>
+            {(slide?.hides ?? []).map((h) => (
+              <Pressable key={`${h.kind}:${h.key}`} onPress={() => confirmHide(h)} style={styles.sheetRow} accessibilityRole="button" accessibilityLabel={h.label}>
+                <Ionicons name={h.kind === 'nights' ? 'moon-outline' : 'location-outline'} size={20} color="#FFFFFF" />
+                <Text style={styles.sheetRowText} numberOfLines={1}>{h.label}</Text>
+              </Pressable>
+            ))}
+            <Pressable onPress={() => setHidePicker(false)} style={styles.sheetRow} accessibilityRole="button">
+              <Text style={[styles.sheetRowText, styles.sheetCancel]}>Cancel</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Modal>
 
       {/* Full-screen view of a tapped image; the story is paused until it closes. */}
       <Modal visible={zoomUri !== null} transparent animationType="fade" onRequestClose={() => setZoomUri(null)}>
@@ -809,7 +892,13 @@ const styles = StyleSheet.create({
   share: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFFFF', borderRadius: 999, paddingVertical: 11, paddingHorizontal: 20 },
   shareText: { color: '#0A0A0A', fontWeight: '800', fontSize: 15 },
   dim: { opacity: 0.5 },
-  zone: { position: 'absolute', top: 0, bottom: 0, width: '16%' },
+  zone: { position: 'absolute', top: 0, bottom: 0 },
+  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: '#1A1A1A', borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingTop: 16, paddingHorizontal: 12 },
+  sheetTitle: { color: '#B5B5B5', fontSize: 13, fontWeight: '800', marginHorizontal: 8, marginBottom: 6 },
+  sheetRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, paddingHorizontal: 8 },
+  sheetRowText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600', flexShrink: 1 },
+  sheetCancel: { color: '#B5B5B5' },
   lightbox: { flex: 1, backgroundColor: 'rgba(0,0,0,0.95)', alignItems: 'center', justifyContent: 'center' },
   lightboxImage: { width: '100%', height: '85%' },
   lightboxClose: { position: 'absolute', right: 16 },

@@ -291,6 +291,14 @@ async function main() {
       setDoc(vref(host.db, host.uid, 'fsq999'), visit(host.uid, { venueKey: 'fsq999', arrivedAt: Timestamp.fromMillis(now - 10 * 60e3) })));
     await expect('a visit backdated more than 7 days', false, () =>
       setDoc(vref(host.db, host.uid, 'fsq998'), visit(host.uid, { venueKey: 'fsq998', arrivedAt: Timestamp.fromMillis(now - 9 * 86400e3), verifiedAt: Timestamp.fromMillis(now - 8 * 86400e3) })));
+    await expect('a check-in backdated 9 days with a fresh verifiedAt', false, () =>
+      setDoc(vref(host.db, host.uid, 'fsq996'), visit(host.uid, { venueKey: 'fsq996', source: 'checkin', arrivedAt: Timestamp.fromMillis(now - 9 * 86400e3) })));
+    await expect('a dwell backdated 9 days with a fresh verifiedAt', false, () =>
+      setDoc(vref(host.db, host.uid, 'fsq995'), visit(host.uid, { venueKey: 'fsq995', arrivedAt: Timestamp.fromMillis(now - 9 * 86400e3) })));
+    await expect('a check-in whose arrivedAt is earlier than verifiedAt', false, () =>
+      setDoc(vref(host.db, host.uid, 'fsq994'), visit(host.uid, { venueKey: 'fsq994', source: 'checkin', arrivedAt: Timestamp.fromMillis(now - 60 * 60e3) })));
+    await expect('a dwell stretched past 12 h', false, () =>
+      setDoc(vref(host.db, host.uid, 'fsq993'), visit(host.uid, { venueKey: 'fsq993', arrivedAt: Timestamp.fromMillis(now - 13 * 3600e3) })));
     await expect('a visit carrying coordinates', false, () =>
       setDoc(vref(host.db, host.uid, 'fsq997'), visit(host.uid, { venueKey: 'fsq997', lat: -26.1 })));
     await expect('rewriting a visit', false, () => setDoc(vref(host.db, host.uid), visit(host.uid, { venueName: 'Edited' })));

@@ -52,6 +52,7 @@ const PRO_FEATURES: string[] = [
   `${pro.maxItineraryStops} itinerary stops (up from ${free.maxItineraryStops})`,
   'Rewind accidental swipes',
   'GIFs, sticker packs & custom chat bubbles',
+  'Wrapped deep stats and card themes',
 ];
 
 const FREE_FEATURES: string[] = [

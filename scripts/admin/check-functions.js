@@ -135,6 +135,7 @@ const place = {
     v('fr', 'bar1', '2026-11-06', '22:30'),
     v('fr', 'bar1', '2026-11-13', '23:00'),
     v('late', 'bar1', '2026-11-06', '22:15'), // the only overlap predates that friendship
+    v('old', 'bar1', '2026-11-13', '22:40'), // accepted from 1.3.0 (no acceptedAt) after this night
     v('late', 'bar3', '2026-11-28', '22:00'),
     v('fr', 'secret', '2026-11-21', '22:30'),
     v('fr', 'bar2', '2026-11-27', '22:00'),
@@ -148,13 +149,17 @@ const place = {
   const built = wr.buildWrapped({
     period: '2026-11', annual: false, visits, memories,
     hiddenByUid: { me: { venues: ['secret'] } },
-    friendships: { fr_me: friendship(Date.parse('2026-11-01T00:00:00Z')), late_me: friendship(Date.parse('2026-12-01T00:00:00Z')) },
+    friendships: {
+      fr_me: friendship(Date.parse('2026-11-01T00:00:00Z')),
+      late_me: friendship(Date.parse('2026-12-01T00:00:00Z')),
+      me_old: { status: 'accepted', updatedAt: Date.parse('2026-11-25T00:00:00Z'), profiles: { old: { displayName: 'Old client' } } },
+    },
   });
   const me = built.me;
   assert.strictEqual(me.nights, 3); // hidden venue and the mismatched visit are left out
   assert.deepStrictEqual(me.topVenues[0], { venueKey: 'bar1', name: 'BAR1', nights: 2, nightKeys: ['2026-11-06', '2026-11-13'] });
   assert.deepStrictEqual(me.topPhoto, { memoryId: 'mine' }); // own and public, never a friend's or a private one
-  assert.deepStrictEqual(me.crew.map((c) => c.uid), ['fr']); // 'late' became a friend after the shared night
+  assert.deepStrictEqual(me.crew.map((c) => c.uid), ['fr']); // 'late' became a friend after the shared night; 'old' too, by updatedAt
   assert.strictEqual(me.deep.latestArrival, '01:30'); // 01:30 counts as later than 23:30
   // My hidden 'secret' night stays in the friend's own stats, but never makes me their crew for it.
   assert.strictEqual(built.fr.nights, 4);

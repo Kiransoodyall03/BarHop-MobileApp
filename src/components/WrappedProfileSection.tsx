@@ -9,7 +9,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 import { useAuth } from '../context/AuthContext';
 import { updateProfile } from '../services/profileService';
-import { automaticNightsOn, readFences } from '../services/visitService';
+import { automaticNightsAvailable, automaticNightsOn, readFences } from '../services/visitService';
 import { unhideFromRecaps } from '../services/recapService';
 import { MORNING_AFTER_OFF_KEY, cancelMorningAfter } from '../services/pushService';
 import { nightKeyOf } from '../deck/time';
@@ -39,6 +39,7 @@ export default function WrappedProfileSection({ styles }: { styles: WrappedSecti
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const recaps = useRecaps();
   const [autoOn, setAutoOn] = useState(false);
+  const [autoAvailable, setAutoAvailable] = useState(true);
   const [askVisible, setAskVisible] = useState(false);
   const [morningOff, setMorningOff] = useState(false);
   const [hiddenOpen, setHiddenOpen] = useState(false);
@@ -46,6 +47,7 @@ export default function WrappedProfileSection({ styles }: { styles: WrappedSecti
 
   const refreshAuto = useCallback(() => {
     automaticNightsOn().then(setAutoOn);
+    automaticNightsAvailable().then(setAutoAvailable);
   }, []);
 
   useEffect(() => {
@@ -156,15 +158,20 @@ export default function WrappedProfileSection({ styles }: { styles: WrappedSecti
         </>
       ) : null}
 
-      <Pressable style={styles.row} onPress={onAutomatic} accessibilityRole="button">
-        <Ionicons name="location-outline" size={22} color={colors.primaryText} />
-        <View style={styles.rowBody}>
-          <Text style={styles.rowTitle}>Automatic nights</Text>
-          <Text style={styles.rowSubtitle}>{autoOn ? 'On: nights at bars are recorded for you' : 'Off: use Check in on the map'}</Text>
-        </View>
-        <Toggle on={autoOn} />
-      </Pressable>
-      <View style={styles.divider} />
+      {/* The fallback build can't run automatic nights: Check in only, so no row. */}
+      {autoAvailable ? (
+        <>
+          <Pressable style={styles.row} onPress={onAutomatic} accessibilityRole="button">
+            <Ionicons name="location-outline" size={22} color={colors.primaryText} />
+            <View style={styles.rowBody}>
+              <Text style={styles.rowTitle}>Automatic nights</Text>
+              <Text style={styles.rowSubtitle}>{autoOn ? 'On: nights at bars are recorded for you' : 'Off: use Check in on the map'}</Text>
+            </View>
+            <Toggle on={autoOn} />
+          </Pressable>
+          <View style={styles.divider} />
+        </>
+      ) : null}
       <Pressable style={styles.row} onPress={() => setHiddenOpen(true)} accessibilityRole="button">
         <Ionicons name="eye-off-outline" size={22} color={colors.primaryText} />
         <View style={styles.rowBody}>

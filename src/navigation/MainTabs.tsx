@@ -4,8 +4,7 @@ import * as Notifications from 'expo-notifications';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from './AppNavigator';
-import * as Location from 'expo-location';
-import { applyHiddenToFences, automaticNightsOn, onAppActive, saveHiddenLocally } from '../services/visitService';
+import { applyHiddenToFences, automaticNightsAvailable, automaticNightsOn, onAppActive, saveHiddenLocally } from '../services/visitService';
 import WrappedLocationSheet from '../components/WrappedLocationSheet';
 import { shouldAskForAutomaticNights } from '../components/WrappedProfileSection';
 import { unseenCount, useRecaps, useRecapsRefresh } from '../hooks/useRecaps';
@@ -128,7 +127,7 @@ export default function MainTabs() {
     let live = true;
     const t = setTimeout(async () => {
       // The fallback build has no background permission in its manifest: this throws there.
-      const available = await Location.getBackgroundPermissionsAsync().then(() => true, () => false);
+      const available = await automaticNightsAvailable();
       if (live && available && (await shouldAskForAutomaticNights()) && !(await automaticNightsOn())) setAskAutoNights(true);
     }, 2500); // after first-launch notices have had their turn
     return () => {

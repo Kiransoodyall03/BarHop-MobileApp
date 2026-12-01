@@ -113,7 +113,17 @@ function buildWrapped({period, annual, visits, memories, hiddenByUid, friendship
   const clean = visits.filter((v) => v.nightKey === nightKeyOf(ms(v.arrivedAt)) && !isHidden(v.ownerId, v.venueKey, v.nightKey));
 
   const byOwner = new Map();
-  for (const v of clean) byOwner.set(v.ownerId, [...(byOwner.get(v.ownerId) || []), v]);
+  for (const v of clean) {
+    if (!byOwner.has(v.ownerId)) byOwner.set(v.ownerId, []);
+    byOwner.get(v.ownerId).push(v);
+  }
+  // Each owner's public, non-hidden photos, grouped once rather than scanned per user.
+  const publicByOwner = new Map();
+  for (const m of memories) {
+    if (m.visibility !== "public" || m.hidden || isHidden(m.ownerId, m.venueKey, m.nightKey)) continue;
+    if (!publicByOwner.has(m.ownerId)) publicByOwner.set(m.ownerId, []);
+    publicByOwner.get(m.ownerId).push(m);
+  }
   const atVenueNight = new Map(); // `${venueKey}|${nightKey}` -> Set(uid)
   for (const v of clean) {
     const k = `${v.venueKey}|${v.nightKey}`;
@@ -161,8 +171,8 @@ function buildWrapped({period, annual, visits, memories, hiddenByUid, friendship
     if (s.nights < MIN_NIGHTS) continue;
 
     // Top photo: the owner's own most-liked public, non-hidden photo. Stored as an id only.
-    const top = memories
-        .filter((m) => m.ownerId === uid && m.visibility === "public" && !m.hidden && !isHidden(uid, m.venueKey, m.nightKey))
+    const top = (publicByOwner.get(uid) || [])
+        .slice()
         .sort((a, b) => (b.likeCount || 0) - (a.likeCount || 0))[0];
 
     // Crew: accepted friends at the same venue on the same night, after the friendship was accepted.
@@ -172,7 +182,8 @@ function buildWrapped({period, annual, visits, memories, hiddenByUid, friendship
         if (other === uid) continue;
         const f = friendships[pairId(uid, other)];
         if (!f || f.status !== "accepted") continue;
-        if (nightStartMs(v.nightKey) < ms(f.acceptedAt)) continue; // a missing acceptedAt counts as 0
+        // Accepts from 1.3.0 have no acceptedAt; their updatedAt is the accept time or later, so it never counts a night from before.
+        if (nightStartMs(v.nightKey) < ms(f.acceptedAt ?? f.updatedAt)) continue;
         shared.set(other, new Set([...(shared.get(other) || []), v.nightKey]));
       }
     }
@@ -252,7 +263,8 @@ async function getAllInChunks(db, refs) {
   return snaps;
 }
 
-async function runWrapped(db, period, {push = false, teaser = false} = {}) {
+// write: false builds and returns the docs without saving or pushing (scripts/forceWrapped.js dry run).
+async function runWrapped(db, period, {push = false, teaser = false, write = true} = {}) {
   const annual = period.length === 4;
   const [from, to] = nightRange(period);
   const range = (col) => db.collection(col).where("nightKey", ">=", from).where("nightKey", "<=", to).get();
@@ -271,8 +283,9 @@ async function runWrapped(db, period, {push = false, teaser = false} = {}) {
   const seen = new Map();
   for (const v of visits) {
     const k = `${v.venueKey}|${v.nightKey}`;
-    for (const other of seen.get(k) || []) if (other !== v.ownerId) pairs.add(pairId(v.ownerId, other));
-    seen.set(k, new Set([...(seen.get(k) || []), v.ownerId]));
+    if (!seen.has(k)) seen.set(k, new Set());
+    for (const other of seen.get(k)) if (other !== v.ownerId) pairs.add(pairId(v.ownerId, other));
+    seen.get(k).add(v.ownerId);
   }
   const friendSnaps = await getAllInChunks(db, [...pairs].map((p) => db.collection("friendships").doc(p)));
   const friendships = {};
@@ -287,6 +300,7 @@ async function runWrapped(db, period, {push = false, teaser = false} = {}) {
     ]);
     withVenueInfo(docs, venueInfoMap(districts.docs.map((d) => d.data()), published.docs.map((d) => ({id: d.id, ...d.data()}))));
   }
+  if (!write) return docs;
   const writer = db.bulkWriter();
   // A user who dropped below MIN_NIGHTS (say, by hiding a night) loses the old doc, or it would keep that night.
   for (const uid of uids) {

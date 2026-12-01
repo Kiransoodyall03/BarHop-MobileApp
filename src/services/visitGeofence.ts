@@ -36,7 +36,9 @@ TaskManager.defineTask<FenceEvent>(VISIT_FENCE_TASK, async ({ data, error }) => 
 
   if (eventType === Location.GeofencingEventType.Enter && region.identifier?.startsWith('v:')) {
     if (await Location.hasStartedLocationUpdatesAsync(VISIT_FIX_TASK).catch(() => false)) return;
-    await locked(async () => writeVisitState({ ...(await readVisitState()), lastNearAt: Date.now() }));
+    // Updates weren't running, so any stored candidate is from a stay that ended
+    // (permission revoked, force-stop): start this one fresh.
+    await locked(async () => writeVisitState({ ...(await readVisitState()), lastNearAt: Date.now(), candidate: null, clearFix: false }));
     // distanceInterval 0: High's default 50 m filter would withhold every fix
     // from someone who stays put. No foregroundService, so no notification.
     await Location.startLocationUpdatesAsync(VISIT_FIX_TASK, {

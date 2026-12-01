@@ -47,6 +47,16 @@ export function runVisitCases(): void {
   check('visits: a fix 60 m away resets the dwell', feed([venue('A', 0)], [fix(0, 0), fix(60, 7), fix(0, 15)]).due.length === 0);
   check('visits: a fix with 80 m accuracy is ignored', feed([venue('A', 0)], [fix(0, 0, 80), fix(0, 15)]).due.length === 0);
 
+  // A stay that ended unseen (tracking stopped) must not join up with one a week later.
+  check('visits: a candidate a week old does not make a visit 1 min later', feed(strip, [fix(0, 0), fix(0, 7 * 1440), fix(0, 7 * 1440 + 1)]).due.length === 0);
+  let s: DwellState = { candidate: null };
+  for (const f of [fix(0, 0), fix(0, 200), fix(0, 215)]) {
+    const r = nextDwell(s, f, strip);
+    s = r.state;
+    if (r.due) check('visits: after a 3 h gap the dwell starts at the new arrival', r.due.firstAt === 200 * 60_000, String(r.due.firstAt));
+  }
+  check('visits: after a 3 h gap the new dwell still completes', s.candidate?.firstAt === 200 * 60_000);
+
   const sensitive = [venue('LGBTQ', 0, false), venue('Pub', 120)];
   check(
     'visits: a dwell 20 m from an auto:false venue and 120 m from an auto one records nothing',

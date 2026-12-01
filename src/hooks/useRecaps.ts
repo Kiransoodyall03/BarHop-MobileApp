@@ -50,16 +50,19 @@ async function load(uid: string): Promise<void> {
   const now = Date.now();
   const lastNight = nightKeyOf(now - DAY_MS);
   const hidden = await readHidden();
-  const [visits, month, thisYear, seenRaw] = await Promise.all([
+  const lastMonth = previousMonth(nightKeyOf(now));
+  const [visits, builtMonth, thisYear, seenRaw] = await Promise.all([
     getDocs(query(collection(db, 'visits'), where('ownerId', '==', uid), where('nightKey', '==', lastNight), limit(10))).catch(() => null),
-    readWrapped(uid, previousMonth(nightKeyOf(now))),
+    readWrapped(uid, lastMonth),
     readWrapped(uid, nightKeyOf(now).slice(0, 4)),
     AsyncStorage.getItem(SEEN_KEY).catch(() => null),
   ]);
   const year = thisYear ?? (await readWrapped(uid, String(Number(nightKeyOf(now).slice(0, 4)) - 1)));
+  // On the 1st, last month is built at 10:00: until then keep showing the month before.
+  const month = builtMonth ?? (nightKeyOf(now).endsWith('-01') ? await readWrapped(uid, previousMonth(lastMonth)) : null);
   const visible = !hidden.nights.includes(lastNight) &&
     !!visits?.docs.some((d) => !hidden.venues.includes(d.data().venueKey as string));
-  if (state.uid !== null && state.uid !== uid) return; // signed out or switched meanwhile
+  if (state.uid !== uid) return; // signed out or switched meanwhile (the refresh sets uid before any load)
   set({ uid, lastNight: visible ? lastNight : null, month, year, seen: seenRaw ? (JSON.parse(seenRaw) as string[]) : [] });
 }
 

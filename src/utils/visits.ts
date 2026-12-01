@@ -66,7 +66,8 @@ export function nextDwell(
   if (!isAccurate(fix)) return { state, due: null };
   const cand = state.candidate;
   // Staying within 50 m of the candidate keeps it, even if a bar 20 m away is closer.
-  if (cand && metersBetween(fix, cand) <= VISIT_RADIUS_M) {
+  // A gap of over 2 h means the stay ended unseen, so it never joins up with a later one.
+  if (cand && fix.at - cand.lastAt <= NEAR_TIMEOUT_MS && metersBetween(fix, cand) <= VISIT_RADIUS_M) {
     const next = { ...cand, lastAt: fix.at };
     return { state: { candidate: next }, due: next.lastAt - next.firstAt >= DWELL_MS ? next : null };
   }

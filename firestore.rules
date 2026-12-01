@@ -596,7 +596,12 @@ service cloud.firestore {
           && d.source in ['dwell', 'checkin']
           && d.arrivedAt is timestamp && d.verifiedAt is timestamp
           && d.verifiedAt >= d.arrivedAt
-          && (d.source == 'checkin' || d.verifiedAt >= d.arrivedAt + duration.value(15, 'm'))
+          // A check-in is stamped the moment it happens; a dwell spans 15 min to one night.
+          && (d.source == 'checkin'
+                ? d.verifiedAt == d.arrivedAt
+                : d.verifiedAt >= d.arrivedAt + duration.value(15, 'm') && d.verifiedAt <= d.arrivedAt + duration.value(12, 'h'))
+          // Both ends inside the queue's 7-day window, so a visit can't be backdated to any past night.
+          && d.arrivedAt > request.time - duration.value(7, 'd')
           && d.verifiedAt > request.time - duration.value(7, 'd')
           && d.verifiedAt <= request.time + duration.value(5, 'm')
           && (!('squadId' in d) || d.squadId == null || (d.squadId is string && d.squadId.size() <= 128));

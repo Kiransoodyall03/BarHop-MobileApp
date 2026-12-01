@@ -219,5 +219,20 @@ for (const [scope, T] of [['dark', dark], ['light', light]]) {
 }
 for (const c of AVATAR_COLORS) report('avatar', 'white initials', '#FFFFFF', c, TEXT);
 
+// Share-card colourways, read straight from ShareCard.tsx: headline and sub text
+// on the slide, and the venue-tile initial (bg on ink, the same pair swapped).
+try {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'ShareCard.tsx'), 'utf8');
+  const ways = [...src.matchAll(/cw\('(#[0-9A-Fa-f]{6})', '(#[0-9A-Fa-f]{6})', '(#[0-9A-Fa-f]{6})'/g)];
+  if (ways.length === 0) throw new Error('no cw(...) colourways found');
+  for (const [, bg, ink, muted] of ways) {
+    report('card', 'slide text', ink, bg, TEXT);
+    report('card', 'slide sub text', muted, bg, TEXT);
+  }
+} catch (error) {
+  failures += 1;
+  console.log(`DRIFT  could not read CARD_THEMES in ShareCard.tsx: ${error.message}`);
+}
+
 console.log(failures ? `\n${failures} problem(s) found.` : '\nAll pairs pass.');
 process.exitCode = failures ? 1 : 0;

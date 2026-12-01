@@ -41,6 +41,8 @@ const STATE_KEY = 'barhop.visitState.v1';
 const QUEUE_KEY = 'barhop.visitQueue.v1';
 const HIDDEN_KEY = 'barhop.recapHidden.v1';
 const SQUAD_KEY = 'barhop.activeSquadId'; // written by SquadContext
+const SQUAD_CONFIRMED_KEY = 'barhop.activeSquadConfirmedAt'; // SquadContext: when the app last saw that squad as valid
+const SQUAD_FRESH_MS = 12 * 60 * 60 * 1000;
 export const VISIT_STORAGE_KEYS = [FENCES_KEY, STATE_KEY, QUEUE_KEY, HIDDEN_KEY];
 
 export const VISIT_FENCE_TASK = 'barhop-visit-fences';
@@ -134,7 +136,9 @@ export async function recordVisit(input: {
   if (!uid) return;
   const nightKey = nightKeyOf(input.arrivedAt);
   const id = visitIdFor(uid, input.venue.venueKey, nightKey);
-  const squadId = await AsyncStorage.getItem(SQUAD_KEY);
+  // shortcut: a squad night with the app never opened since that afternoon tags no squad; store squad nights server-side if that matters.
+  const [[, storedSquad], [, confirmedAt]] = await AsyncStorage.multiGet([SQUAD_KEY, SQUAD_CONFIRMED_KEY]);
+  const squadId = storedSquad && Date.now() - Number(confirmedAt ?? 0) <= SQUAD_FRESH_MS ? storedSquad : null;
 
   const added = await locked(async () => {
     const [state, queue] = await Promise.all([readVisitState(), readJson<QueuedVisit[]>(QUEUE_KEY, [])]);
@@ -287,35 +291,37 @@ export async function refreshFenceCandidates(fix: Point): Promise<void> {
     proAreaIds: [],
     squadDistrictIds: [],
   });
-  const hidden = await readHidden();
-  const venues: VisitVenue[] = (await fetchReachVenues(reach))
+  const fetched: VisitVenue[] = (await fetchReachVenues(reach))
     .filter((v) => typeof v.latitude === 'number' && typeof v.longitude === 'number')
     .map((v) => {
       const venueKey = v.placeId || v.id;
       const sensitive = featuresOf(v).sensitive;
       return {
         venueKey, name: v.name, latitude: v.latitude as number, longitude: v.longitude as number,
-        sensitive, auto: !sensitive && !hidden.venues.includes(venueKey),
+        sensitive, auto: !sensitive,
       };
     })
     .sort((a, b) => metersBetween(fix, a) - metersBetween(fix, b))
     .slice(0, MAX_FENCE_VENUES);
   // Venue loading falls back to [] on network errors: keep the old list rather than save an empty one as fresh.
   // Areas with no seeded district still have published Creator venues, so only nothing at all counts as failed.
-  if (venues.length === 0) throw new Error('venue list came back empty');
-  await locked(() => writeJson(FENCES_KEY, { at: now, centre: fix, venues } satisfies FenceCache));
+  if (fetched.length === 0) throw new Error('venue list came back empty');
+  // The hidden list is read inside the lock: a Hide made during the fetch must not be overwritten.
+  await locked(async () => writeJson(FENCES_KEY, { at: now, centre: fix, venues: withHidden(fetched, await readHidden()) } satisfies FenceCache));
   await registerFences(fix);
 }
 
+const withHidden = (venues: VisitVenue[], hidden: { venues: string[] }): VisitVenue[] =>
+  venues.map((v) => ({ ...v, auto: !v.sensitive && !hidden.venues.includes(v.venueKey) }));
+
 /** Re-applies the hidden list to the cached venues (after a Hide), then re-registers. */
 export async function applyHiddenToFences(): Promise<void> {
-  const hidden = await readHidden();
-  const cache = await readFences();
+  const cache = await locked(async () => {
+    const c = await readFences();
+    if (c) await writeJson(FENCES_KEY, { ...c, venues: withHidden(c.venues, await readHidden()) });
+    return c;
+  });
   if (!cache) return;
-  await locked(() => writeJson(FENCES_KEY, {
-    ...cache,
-    venues: cache.venues.map((v) => ({ ...v, auto: !v.sensitive && !hidden.venues.includes(v.venueKey) })),
-  }));
   const state = await readVisitState();
   await registerFences(state.ring?.centre ?? cache.centre);
 }
@@ -362,9 +368,15 @@ export async function automaticNightsOn(): Promise<boolean> {
   }
 }
 
+/** False in the fallback build, whose manifest has no background location permission. */
+export function automaticNightsAvailable(): Promise<boolean> {
+  return Location.getBackgroundPermissionsAsync().then(() => true, () => false);
+}
+
 /** Launch and every foreground: flush, refresh the venue list when stale, re-register. */
 export async function onAppActive(): Promise<void> {
-  await flushVisitQueue();
+  // Not awaited: offline, each queued write waits up to 8 s, and fences dropped by Play services shouldn't wait for that.
+  flushVisitQueue().catch((e) => console.warn('[visitService] flush failed:', e));
   await rescheduleMorningAfter();
   if (!(await automaticNightsOn())) return;
   const last = await Location.getLastKnownPositionAsync({ maxAge: 30 * 60 * 1000 }).catch(() => null);

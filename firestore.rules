@@ -619,5 +619,13 @@ service cloud.firestore {
     //    verifiedUsers, reports, leaderboard, friendCodes, friendships part 2) ──
     // Blocks go here.
 
+    // INTERIM (2026-12-01, for slice A device tests): owners read their own
+    // photos, nobody writes. Slice B replaces this block with the full memories
+    // rule (public/friends/squad/linked reads, owner create, likes).
+    match /memories/{memoryId} {
+      allow read: if request.auth != null && resource.data.ownerId == request.auth.uid;
+      allow write: if false;
+    }
+
   }
 }

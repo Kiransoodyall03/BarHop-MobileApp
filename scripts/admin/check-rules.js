@@ -329,6 +329,19 @@ async function main() {
   }
 
   // ── Memory Map + Wrapped, slice B checks (memories, likes, links, reports, friendships) ──
+  {
+    // Interim memories block: owner-only reads, no client writes.
+    await emulatorRequest('PATCH', `/v1/projects/${PROJECT_ID}/databases/(default)/documents/memories/m1`, {
+      fields: { ownerId: { stringValue: host.uid }, visibility: { stringValue: 'public' }, nightKey: { stringValue: '2026-11-06' } },
+    });
+    await expect('owner gets their own photo', true, () => getDoc(doc(host.db, 'memories', 'm1')));
+    await expect('owner lists their photos for a period', true, () =>
+      getDocs(query(collection(host.db, 'memories'), where('ownerId', '==', host.uid), where('nightKey', '>=', '2026-11-01'), where('nightKey', '<=', '2026-11-31'))));
+    await expect('another user gets your photo', false, () => getDoc(doc(stranger.db, 'memories', 'm1')));
+    await expect('another user lists your photos', false, () =>
+      getDocs(query(collection(stranger.db, 'memories'), where('ownerId', '==', host.uid))));
+    await expect('a client writes a photo doc', false, () => setDoc(doc(host.db, 'memories', 'm2'), { ownerId: host.uid }));
+  }
 
   console.log(`\n${failures ? `${failures} FAILED` : 'All rule checks passed'}`);
   process.exit(failures ? 1 : 0);

@@ -146,7 +146,7 @@ function artLayers(variant: ArtVariant, c: Colourway): Layer {
         ),
       };
     case 'spill': { // drips running down from the top, a puddle at the bottom (the logo's spill)
-      const drips: [number, number, number][] = [[6, 44, 3.2], [22, 20, 3], [40, 15, 2.5], [62, 19, 3], [84, 14, 2.5], [104, 36, 3.4]];
+      const drips: [number, number, number][] = [[6, 44, 3.2], [22, 17, 3], [40, 14, 2.5], [62, 16, 3], [84, 13, 2.5], [104, 36, 3.4]];
       return {
         top: (
           <>
@@ -200,7 +200,7 @@ function artLayers(variant: ArtVariant, c: Colourway): Layer {
           <>
             <Path d="M1 196 a10 10 0 0 1 20 0" stroke={c.b} {...tube} />
             <Path d="M84 193 l5 -6 l5 6 l5 -6 l5 6" stroke={c.a} {...tube} />
-            <Path d="M105 140 v8 M101 144 h8" stroke={ink} {...tube} />
+            <Path d="M105 96 v8 M101 100 h8" stroke={ink} {...tube} />
           </>
         ),
       };
@@ -229,7 +229,7 @@ function artLayers(variant: ArtVariant, c: Colourway): Layer {
       return {
         top: (
           <>
-            {[[14, 8, 1.4], [30, 17, 1.1], [48, 6, 1.6], [70, 14, 1.2], [80, 5, 1.1], [6, 60, 1.1], [104, 84, 1.2]].map(([x, y, r]) => (
+            {[[14, 8, 1.4], [30, 17, 1.1], [48, 6, 1.6], [70, 14, 1.2], [80, 5, 1.1], [6, 40, 1.1], [104, 84, 1.2]].map(([x, y, r]) => (
               <Circle key={`${x},${y}`} cx={x} cy={y} r={r} fill={ink} />
             ))}
             <Circle cx={98} cy={14} r={7} fill={c.a} />
@@ -238,7 +238,7 @@ function artLayers(variant: ArtVariant, c: Colourway): Layer {
         ),
         bottom: (
           <>
-            <Path d="M0 196 V128 H4 V118 H5 V128 H9 V168 H18 V160 H28 V172 H40 V164 H52 V170 H64 V158 H76 V168 H88 V162 H100 V140 H110 V196 Z" fill={c.a} />
+            <Path d="M0 196 V128 H4 V118 H5 V128 H9 V170 H18 V167 H28 V174 H40 V168 H52 V172 H64 V166 H76 V171 H88 V168 H100 V140 H110 V196 Z" fill={c.a} />
             {windows.map(([x, y]) => <Rect key={`${x},${y}`} x={x} y={y} width={1.8} height={2.4} fill={c.b} />)}
           </>
         ),

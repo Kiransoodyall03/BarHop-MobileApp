@@ -144,7 +144,7 @@ function Ranked({ c, u, title, rows, settled }: { c: Colourway; u: number; title
             <Tile c={c} u={u} size={16} uri={r.uri} label={r.title} settled={settled} />
           )}
           <View style={{ flex: 1, marginLeft: u * 3.5 }}>
-            <Text style={{ color: c.ink, fontSize: u * 4.6, fontWeight: '900' }} numberOfLines={1}>{r.title}</Text>
+            <Text style={{ color: c.ink, fontSize: u * 4.6, fontWeight: '900' }} numberOfLines={2}>{r.title}</Text>
             {r.sub ? <Text style={{ color: c.muted, fontSize: u * 3.6, fontWeight: '600', marginTop: u * 0.6 }} numberOfLines={1}>{r.sub}</Text> : null}
           </View>
         </Animated.View>

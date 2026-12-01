@@ -82,9 +82,11 @@ const ShareCard = forwardRef<View, ShareCardProps>(function ShareCard({ colourwa
       {watermark ? (
         // A chip in the slide's own colour, so the footer reads even where it sits on the art.
         <View style={[styles.footer, { marginBottom: unit * 4, backgroundColor: c.bg, borderRadius: unit * 3, paddingHorizontal: unit * 3, paddingVertical: unit * 2 }]}>
-          {/* Black on a white tile whatever the slide colour: scanners need the contrast. */}
-          <View style={{ backgroundColor: '#FFFFFF', borderRadius: unit * 1.2, padding: unit * 1 }}>
-            <QRCode value={PLAY_STORE_URL} size={unit * 13} color="#000000" backgroundColor="#FFFFFF" ecl="M" />
+          {/* Black on a white tile whatever the slide colour: scanners need the contrast.
+              ecl L keeps the code at 29 squares; 18% of the card gives ~6.7px per
+              square in the 1080px share, and the padding is the white quiet zone. */}
+          <View style={{ backgroundColor: '#FFFFFF', borderRadius: unit * 1.2, padding: unit * 2 }}>
+            <QRCode value={PLAY_STORE_URL} size={unit * 18} color="#000000" backgroundColor="#FFFFFF" ecl="L" />
           </View>
           <View style={{ marginLeft: unit * 3, alignItems: 'flex-start' }}>
             <BarHopLogo width={unit * 24} onDark={c.dark} />

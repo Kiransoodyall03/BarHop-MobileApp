@@ -18,14 +18,14 @@ class AvatarError extends Error {
   }
 }
 
-/** Resize/compress to a sane avatar size before spending upload bytes. */
-async function prepareAvatar(localUri: string): Promise<string> {
+/** Resize/compress before spending upload bytes. Also drops EXIF. Memory photos pass a larger width. */
+export async function prepareAvatar(localUri: string, width = 512): Promise<string> {
   try {
     const result = await ImageManipulator.manipulateAsync(
       localUri,
       // Width only — the picker already crops square (aspect [1, 1]), and
       // pinning both axes would squash anything that somehow isn't.
-      [{ resize: { width: 512 } }],
+      [{ resize: { width } }],
       { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG }
     );
     return result.uri;
@@ -49,10 +49,13 @@ async function prepareAvatar(localUri: string): Promise<string> {
  * BlobModule registers a URI handler for non-http schemes whenever the
  * response type is 'blob', which is exactly what the fetch polyfill asks for.
  */
-async function readAsBlob(uri: string): Promise<Blob> {
+export async function readAsBlob(uri: string): Promise<Blob> {
   let blob: Blob;
   try {
-    blob = await (await fetch(uri)).blob();
+    const response = await fetch(uri);
+    // fetch doesn't throw on a 403 or 503, and that error page would be uploaded as the photo.
+    if (uri.startsWith('http') && !response.ok) throw new Error(`HTTP ${response.status}`);
+    blob = await response.blob();
   } catch (error) {
     throw new AvatarError(
       'avatar/read-failed',

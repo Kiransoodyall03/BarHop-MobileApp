@@ -93,7 +93,17 @@ service cloud.firestore {
         || after.diff(before).affectedKeys().hasOnly([request.auth.uid]);
     }
 
+    // True when the caller and `ownerId` linked their night (nightLinks, by QR).
+    function linked(ownerId, nightKey) {
+      return exists(/databases/$(database)/documents/nightLinks/$(friendshipId(request.auth.uid, ownerId) + '_' + nightKey));
+    }
+
     // ── Squad helpers (rules deploy A) ──────────────────────────────────────
+    function inSquad(squadId) {
+      return request.auth != null
+        && request.auth.uid in get(/databases/$(database)/documents/squads/$(squadId)).data.members;
+    }
+
     function isSquadHost() {
       return request.auth.uid == resource.data.hostId;
     }
@@ -327,13 +337,9 @@ service cloud.firestore {
       // no delete — squads end via isActive: false
 
       // Squad chat. Members only; append-only (no edit/delete in v1).
-      function isSquadMember() {
-        return request.auth != null
-          && request.auth.uid in get(/databases/$(database)/documents/squads/$(squadId)).data.members;
-      }
       match /messages/{msgId} {
-        allow read: if isSquadMember();
-        allow create: if isSquadMember()
+        allow read: if inSquad(squadId);
+        allow create: if inSquad(squadId)
           && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'text', 'venueId', 'venueName', 'createdAt',
                                                     'kind', 'sticker', 'gifUrl', 'gifW', 'gifH', 'bubble'])
           && request.resource.data.senderId == request.auth.uid
@@ -399,11 +405,11 @@ service cloud.firestore {
     // ⚠️  ALL THREE WERE MISSING from the published ruleset — see the file
     // header for what that was silently breaking.
 
-    // Reverse lookup from a shareable code to a uid. Readable by any signed-in
-    // user: that IS the invite mechanism, and it exists precisely because
-    // users/{uid} is owner-read-only. Immutable once claimed.
+    // Reverse lookup from a shareable code to a uid. Any signed-in user may get
+    // one code they were given: that IS the invite mechanism. Never listable, or
+    // anyone could turn a public photo's ownerId into a code. Immutable once claimed.
     match /friendCodes/{code} {
-      allow read: if request.auth != null;
+      allow get: if request.auth != null;
       allow create: if request.auth != null
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.keys().hasOnly(['uid', 'createdAt']);
@@ -428,7 +434,25 @@ service cloud.firestore {
         && request.resource.data.users.size() == 2
         && request.resource.data.status == 'pending'
         && request.resource.data.requestedBy == request.auth.uid
+        // The id must name the two users: isAcceptedFriend() trusts the id, so a
+        // doc at A_B holding [A, C] would let C's accept open B's data to A.
+        && pairId == friendshipId(request.resource.data.users[0], request.resource.data.users[1])
+        // RULES PART 2: uncomment the next line only once the Slice B app version is live
+        // on Play (1.3.0 sends no viaCode). check-rules.js tests the file both ways.
+        // PART2 && friendRequestAllowed(request.resource.data)
         && !('acceptedAt' in request.resource.data);
+
+      // A request needs the other person's friend code, or two verified users,
+      // and is refused when they blocked the sender.
+      function friendRequestAllowed(d) {
+        let other = d.users[0] == request.auth.uid ? d.users[1] : d.users[0];
+        return ('viaCode' in d
+            ? d.viaCode is string && d.viaCode.matches('^[A-Z0-9]{4,12}$')
+              && get(/databases/$(database)/documents/friendCodes/$(d.viaCode)).data.uid == other
+            : exists(/databases/$(database)/documents/verifiedUsers/$(request.auth.uid))
+              && exists(/databases/$(database)/documents/verifiedUsers/$(other)))
+          && !(request.auth.uid in get(/databases/$(database)/documents/users/$(other)).data.get('blockedUids', []));
+      }
 
       // CONSENT IS THE WHOLE POINT. Without the status clause the REQUESTER
       // could flip their own pending request to 'accepted' and befriend
@@ -617,13 +641,149 @@ service cloud.firestore {
 
     // ── Memory Map + Wrapped, slice B (memories, likes, nightInvites, nightLinks,
     //    verifiedUsers, reports, leaderboard, friendCodes, friendships part 2) ──
-    // Blocks go here.
 
-    // INTERIM (2026-12-01, for slice A device tests): owners read their own
-    // photos, nobody writes. Slice B replaces this block with the full memories
-    // rule (public/friends/squad/linked reads, owner create, likes).
+    // memories/{id}: a back + front photo taken at a venue. Every client query
+    // must pin the fields its arm checks; rules never filter results.
     match /memories/{memoryId} {
-      allow read: if request.auth != null && resource.data.ownerId == request.auth.uid;
+      allow read: if request.auth != null && (
+        resource.data.ownerId == request.auth.uid
+        || (resource.data.visibility == 'public' && resource.data.hidden == false)
+        || (resource.data.visibility == 'friends' && isAcceptedFriend(request.auth.uid, resource.data.ownerId))
+        || (resource.data.visibility == 'squad' && inSquad(resource.data.squadId))
+        || (resource.data.visibility in ['public', 'friends', 'squad'] && linked(resource.data.ownerId, resource.data.nightKey))
+      );
+
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['ownerId', 'ownerName', 'ownerPhoto', 'venueKey', 'venueName', 'backUrl', 'frontUrl',
+                                                  'visibility', 'squadId', 'nightKey', 'likeCount', 'hidden', 'createdAt', 'people'])
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerName is string && request.resource.data.ownerName.size() <= 100
+        && validOwnerPhoto(request.resource.data.ownerPhoto)
+        && request.resource.data.venueName is string && request.resource.data.venueName.size() <= 128
+        && request.resource.data.likeCount == 0
+        && request.resource.data.hidden == false
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.get('people', 'solo') in ['solo', 'crew']
+        && validAudience(request.resource.data)
+        // The photo hangs off a real visit that is at least 15 minutes old.
+        && get(/databases/$(database)/documents/visits/$(request.auth.uid + '_' + request.resource.data.venueKey + '_' + request.resource.data.nightKey))
+             .data.arrivedAt <= request.time - duration.value(15, 'm');
+
+      allow update: if request.auth != null && (ownerChangesAudience() || likeCountStep());
+      allow delete: if request.auth != null && resource.data.ownerId == request.auth.uid;
+
+      // Visibility, and the two file URLs under that visibility's own folder.
+      function validAudience(d) {
+        return d.visibility in ['public', 'friends', 'squad', 'private']
+          && (d.visibility == 'squad' ? inSquad(d.squadId) : d.get('squadId', null) == null)
+          && validPhotoUrl(d.backUrl, d.visibility, 'back')
+          && validPhotoUrl(d.frontUrl, d.visibility, 'front');
+      }
+      function validPhotoUrl(url, visibility, side) {
+        return url is string && url.size() <= 1024
+          && url.matches('^https://firebasestorage[.]googleapis[.]com/v0/b/barhop-creator-webapp-ee9a8[.]firebasestorage[.]app/o/memories%2F'
+               + request.auth.uid + '%2F' + visibility + '%2F' + memoryId + '_' + side + '[.]jpg[?].*$');
+      }
+      function validOwnerPhoto(url) {
+        return url == null || (url is string && url.size() <= 1024
+          && (url.matches('^https://firebasestorage[.]googleapis[.]com/v0/b/barhop-creator-webapp-ee9a8[.]firebasestorage[.]app/o/avatars%2F'
+                + request.auth.uid + '[.]jpg[?].*$')
+            || url.matches('^https://lh3[.]googleusercontent[.]com/.*$')));
+      }
+      function ownerChangesAudience() {
+        return resource.data.ownerId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['visibility', 'backUrl', 'frontUrl', 'squadId'])
+          && validAudience(request.resource.data);
+      }
+
+      function likeable(d) {
+        return d.visibility == 'public' && d.hidden == false && d.ownerId != request.auth.uid;
+      }
+      // One like = one likes/{me} doc created or deleted in the same batch as the +-1.
+      function likeCountStep() {
+        let mine = /databases/$(database)/documents/memories/$(memoryId)/likes/$(request.auth.uid);
+        return likeable(resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount'])
+          && ((request.resource.data.likeCount == resource.data.likeCount + 1 && !exists(mine) && existsAfter(mine))
+            || (request.resource.data.likeCount == resource.data.likeCount - 1 && exists(mine) && !existsAfter(mine)));
+      }
+
+      match /likes/{likerUid} {
+        allow get: if request.auth != null && request.auth.uid == likerUid;
+        allow create: if request.auth != null && request.auth.uid == likerUid
+          && request.resource.data.keys().hasOnly(['createdAt'])
+          && request.resource.data.createdAt == request.time
+          && likeBatched(1);
+        allow delete: if request.auth != null && request.auth.uid == likerUid && resource != null && likeBatched(-1);
+      }
+      function likeBatched(step) {
+        let before = get(/databases/$(database)/documents/memories/$(memoryId)).data;
+        return likeable(before)
+          && getAfter(/databases/$(database)/documents/memories/$(memoryId)).data.likeCount == before.likeCount + step;
+      }
+    }
+
+    // nightInvites/{token}: what a night QR code holds. The scan deletes it in the
+    // batch that creates the link, so one QR links one person. TTL on expiresAt.
+    match /nightInvites/{token} {
+      allow get: if request.auth != null;
+      allow create: if request.auth != null
+        && token.size() >= 32
+        && request.resource.data.keys().hasOnly(['ownerId', 'nightKey', 'expiresAt'])
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.nightKey is string && request.resource.data.nightKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt <= request.time + duration.value(10, 'm');
+      allow delete: if request.auth != null && (
+        resource.data.ownerId == request.auth.uid
+        || getAfter(/databases/$(database)/documents/nightLinks/$(friendshipId(request.auth.uid, resource.data.ownerId) + '_' + resource.data.nightKey))
+             .data.token == token);
+      allow list, update: if false;
+    }
+
+    // nightLinks/{pairId}_{nightKey}: both see each other's non-private photos from
+    // that one night. Either side deletes it, which ends access at once.
+    match /nightLinks/{linkId} {
+      allow get: if request.auth != null && request.auth.uid in linkId.split('_');
+      allow list: if request.auth != null && request.auth.uid in resource.data.users;
+      allow create: if request.auth != null && validNightLink(request.resource.data);
+      allow delete: if request.auth != null && request.auth.uid in resource.data.users;
+      allow update: if false;
+
+      function validNightLink(d) {
+        let invite = get(/databases/$(database)/documents/nightInvites/$(d.token)).data;
+        return d.keys().hasOnly(['users', 'nightKey', 'token', 'createdAt'])
+          && invite.ownerId != request.auth.uid
+          && d.users is list && d.users.size() == 2 && d.users.hasAll([request.auth.uid, invite.ownerId])
+          && d.nightKey == invite.nightKey
+          && invite.expiresAt > request.time
+          && linkId == friendshipId(request.auth.uid, invite.ownerId) + '_' + d.nightKey
+          && d.createdAt == request.time
+          && !existsAfter(/databases/$(database)/documents/nightInvites/$(d.token));
+      }
+    }
+
+    // verifiedUsers/{uid}: ID + liveness passed. Written only by diditWebhook.
+    match /verifiedUsers/{uid} {
+      allow get: if request.auth != null;
+      allow list, write: if false;
+    }
+
+    // reports/{memoryId}_{uid}: one report per person per photo; countReports hides
+    // a photo at 3. Nobody reads them from a client.
+    match /reports/{reportId} {
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['memoryId', 'reason', 'createdAt'])
+        && request.resource.data.memoryId is string
+        && reportId == request.resource.data.memoryId + '_' + request.auth.uid
+        && request.resource.data.reason is string && request.resource.data.reason.size() <= 200
+        && request.resource.data.createdAt == request.time;
+      allow read, update, delete: if false;
+    }
+
+    // leaderboard/venues and leaderboard/users: written hourly by publishLeaderboard.
+    match /leaderboard/{board} {
+      allow read: if request.auth != null;
       allow write: if false;
     }
 

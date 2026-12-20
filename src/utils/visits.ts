@@ -55,6 +55,16 @@ export function venuesWithin<V extends Point>(fix: Point, venues: V[], m: number
     .map((x) => x.v);
 }
 
+// What the map's button offers, from tonight's visits on the device.
+export type FabState = { kind: 'checkin' } | { kind: 'countdown'; minutes: number } | { kind: 'camera' };
+
+export function fabState(visits: { source: 'dwell' | 'checkin'; arrivedAt: number }[], now: number): FabState {
+  if (visits.length === 0) return { kind: 'checkin' };
+  const newest = Math.max(...visits.filter((v) => v.source === 'checkin').map((v) => v.arrivedAt));
+  const left = newest + DWELL_MS - now;
+  return left > 0 ? { kind: 'countdown', minutes: Math.ceil(left / 60_000) } : { kind: 'camera' };
+}
+
 // Feeds one fix into the dwell detector. `venues` must be the auto venues only,
 // so a neighbour's fence can never produce a visit at a sensitive or hidden bar.
 // `due` is set once two accurate fixes 15+ min apart sit within 50 m of one venue.

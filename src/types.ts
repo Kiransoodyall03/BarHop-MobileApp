@@ -330,8 +330,12 @@ export interface ConsumerProfile {
   // Venues (venueKey) and nights (nightKey) left out of every recap and of
   // automatic visits. Written only by the owner.
   recapHidden?: { venues?: string[]; nights?: string[] };
-  // Server push opt-outs read by publishWrapped; absent = on.
-  notify?: { monthly?: boolean; annual?: boolean };
+  // Notification opt-outs; absent = on. publishWrapped reads monthly and annual,
+  // socialPushes reads friends, squad and photos, and the phone reads weekend.
+  notify?: { monthly?: boolean; annual?: boolean; friends?: boolean; squad?: boolean; photos?: boolean; weekend?: boolean };
+  // People this user blocked. Their photos, leaderboard rows and requests are
+  // hidden here, and the friendships rule refuses new requests from them.
+  blockedUids?: string[];
   // Paid subscription tier — written ONLY by the revenueCatWebhook Cloud
   // Function after Google Play confirms a purchase. Absent = free.
   consumerTier?: ConsumerTier;
@@ -598,6 +602,8 @@ export interface Friendship {
   status: FriendshipStatus;
   requestedBy: string; // uid that sent the request
   profiles: Record<string, FriendProfileSnapshot>;
+  viaCode?: string; // the friend code used; absent on a request between two verified users
+  acceptedAt?: FirestoreTimestamp | Date;
   createdAt: FirestoreTimestamp | Date;
   updatedAt: FirestoreTimestamp | Date;
 }

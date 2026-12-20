@@ -10,7 +10,7 @@ import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../firebase/config';
 import { tasteStore } from './tasteStore';
 import { clearVisitDataOnDevice, flushVisitQueue } from './visitService';
-import { cancelMorningAfter } from './pushService';
+import { cancelScheduledReminders } from './pushService';
 import { updateProfile } from './profileService';
 
 export async function registerWithEmail(email: string, password: string): Promise<User> {
@@ -40,7 +40,7 @@ export async function signOutUser(): Promise<void> {
   await Promise.race([flushVisitQueue(), new Promise<void>((r) => setTimeout(r, 2000))]);
   // The next account on this phone must inherit no tracking or pushes.
   const uid = auth.currentUser?.uid;
-  await Promise.all([clearVisitDataOnDevice(), cancelMorningAfter()]);
+  await Promise.all([clearVisitDataOnDevice(), cancelScheduledReminders()]);
   // A Firestore write only settles once the server confirms it, so offline it would hang Log Out.
   if (uid) {
     await Promise.race([

@@ -10,7 +10,7 @@ import { auth, db } from '../firebase/config';
 import { nightKeyOf } from '../deck/time';
 import { featuresOf } from '../deck/features';
 import { fetchReachVenues, loadReach } from './venueService';
-import { MORNING_AFTER_OFF_KEY, cancelMorningAfter, scheduleMorningAfter } from './pushService';
+import { MORNING_AFTER_OFF_KEY, cancelMorningAfter, scheduleCameraReady, scheduleMorningAfter } from './pushService';
 import {
   FENCE_RADIUS_M,
   VISIT_MAX_AGE_MS,
@@ -157,6 +157,8 @@ export async function recordVisit(input: {
   });
   if (!added) return;
 
+  // Before the flush, which can wait on the network. Sensitive venues are never named.
+  await scheduleCameraReady(input.arrivedAt, input.venue.sensitive ? null : input.venue.name);
   await flushVisitQueue();
   await rescheduleMorningAfter();
 }
@@ -373,6 +375,25 @@ export function automaticNightsAvailable(): Promise<boolean> {
   return Location.getBackgroundPermissionsAsync().then(() => true, () => false);
 }
 
+const isStale = (cache: FenceCache | null, fix: Point) =>
+  !cache || Date.now() - cache.at > 24 * 60 * 60 * 1000 || metersBetween(cache.centre, fix) > 2000;
+
+/**
+ * The listed venues around the user, for the map's pins and the leaderboard's
+ * names. Loads them when automatic nights are off, since onAppActive then doesn't.
+ * `fallback` is used only when the phone has no recent position and no list yet.
+ */
+export async function listedVenues(fallback: Point | null): Promise<VisitVenue[]> {
+  const cache = await readFences();
+  const last = await Location.getLastKnownPositionAsync({ maxAge: 30 * 60 * 1000 }).catch(() => null);
+  const fix = last ? { latitude: last.coords.latitude, longitude: last.coords.longitude } : cache ? null : fallback;
+  if (fix && isStale(cache, fix)) {
+    await refreshFenceCandidates({ latitude: fix.latitude, longitude: fix.longitude }).catch((e) =>
+      console.warn('[visitService] venue refresh failed:', e));
+  }
+  return (await readFences())?.venues ?? [];
+}
+
 /** Launch and every foreground: flush, refresh the venue list when stale, re-register. */
 export async function onAppActive(): Promise<void> {
   // Not awaited: offline, each queued write waits up to 8 s, and fences dropped by Play services shouldn't wait for that.
@@ -383,9 +404,8 @@ export async function onAppActive(): Promise<void> {
   const cache = await readFences();
   const fix = last ? { latitude: last.coords.latitude, longitude: last.coords.longitude } : cache?.centre;
   if (!fix) return;
-  const stale = !cache || Date.now() - cache.at > 24 * 60 * 60 * 1000 || metersBetween(cache.centre, fix) > 2000;
   // No hasStartedGeofencingAsync guard: it stays true after Play services drops the fences.
-  if (stale) {
+  if (isStale(cache, fix)) {
     await refreshFenceCandidates(fix).catch((e) => {
       console.warn('[visitService] venue refresh failed:', e);
       return registerFences(fix); // re-arm the old list

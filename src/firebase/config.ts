@@ -32,6 +32,7 @@ export const auth = firebaseAuth.initializeAuth(app, {
 export const db = getFirestore(app);
 
 export const storage = getStorage(app);
+storage.maxUploadRetryTime = 30_000; // the default keeps a failed upload spinning for 10 minutes
 
 // Callable Cloud Functions (voucher redemption). Region must match the
 // functions' deployment region in the Creator webapp repo — Firebase defaults

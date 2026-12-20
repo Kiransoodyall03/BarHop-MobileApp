@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   FlatList,
   Keyboard,
@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -25,6 +26,7 @@ import {
   syncSquadPushToken,
   type MessageExtras,
 } from '../services/chatService';
+import { setOpenChat } from '../services/pushService';
 import ChatTray from '../components/ChatTray';
 import ProUpsellModal from '../components/ProUpsellModal';
 import { useConsumerSubscription } from '../hooks/useConsumerSubscription';
@@ -60,6 +62,13 @@ export default function SquadChatScreen({ navigation, route }: Props) {
   const [upsell, setUpsell] = useState<{ title: string; message: string } | null>(null);
 
   useEffect(() => listenToMessages(squadId, setMessages), [squadId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      setOpenChat(squadId);
+      return () => setOpenChat(null);
+    }, [squadId])
+  );
 
   useEffect(() => {
     AsyncStorage.getItem(BUBBLE_KEY)

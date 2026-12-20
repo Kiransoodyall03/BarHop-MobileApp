@@ -1,12 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { AppState } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from './AppNavigator';
-import { applyHiddenToFences, automaticNightsAvailable, automaticNightsOn, onAppActive, saveHiddenLocally } from '../services/visitService';
-import WrappedLocationSheet from '../components/WrappedLocationSheet';
-import { shouldAskForAutomaticNights } from '../components/WrappedProfileSection';
+import { applyHiddenToFences, onAppActive, saveHiddenLocally } from '../services/visitService';
+import { scheduleWeekendNudges } from '../services/pushService';
+import { notificationTarget } from '../utils/notifications';
 import { unseenCount, useRecaps, useRecapsRefresh } from '../hooks/useRecaps';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -20,6 +20,7 @@ import ProfileScreen from '../screens/profile/ProfileScreen';
 import EditProfileScreen from '../screens/profile/EditProfileScreen';
 import { useTheme } from '../theme/ThemeContext';
 import { useAuth } from '../context/AuthContext';
+import { useFriends } from '../context/FriendsContext';
 import { tasteStore } from '../services/tasteStore';
 import { loadDeckConfig } from '../services/deckConfigService';
 import { loadPopularity } from '../services/popularityService';
@@ -118,23 +119,13 @@ export default function MainTabs() {
   const response = Notifications.useLastNotificationResponse();
   useRecapsRefresh(uid);
 
-  // Until the map has its Check in button (slice B), automatic nights are the only
-  // way visits get recorded, so ask once here as well; the shared "asked" key
-  // keeps it to one ask across launch, Profile and the map.
-  const [askAutoNights, setAskAutoNights] = useState(false);
+  // A barhop://night/{token} link opens the link screen, which asks before linking.
+  const { pendingNightToken, clearPendingNightToken } = useFriends();
   useEffect(() => {
-    if (!uid) return;
-    let live = true;
-    const t = setTimeout(async () => {
-      // The fallback build has no background permission in its manifest: this throws there.
-      const available = await automaticNightsAvailable();
-      if (live && available && (await shouldAskForAutomaticNights()) && !(await automaticNightsOn())) setAskAutoNights(true);
-    }, 2500); // after first-launch notices have had their turn
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-  }, [uid]);
+    if (!pendingNightToken) return;
+    clearPendingNightToken();
+    navigation.navigate('NightLink', { token: pendingNightToken });
+  }, [pendingNightToken, clearPendingNightToken, navigation]);
 
   // Visits: flush the queue and re-register fences at launch and on every foreground.
   useEffect(() => {
@@ -156,17 +147,24 @@ export default function MainTabs() {
     saveHiddenLocally(JSON.parse(hiddenKey)).then(applyHiddenToFences).catch(() => undefined);
   }, [hiddenKey]);
 
-  // A tapped recap notification opens its card once, on cold and warm starts.
+  // A tapped notification opens its screen once, on cold and warm starts.
   useEffect(() => {
-    const data = response?.notification.request.content.data as { type?: string; nightKey?: string; period?: string } | undefined;
-    const story: RootStackParamList['Story'] | null =
-      data?.type === 'night' && data.nightKey ? { kind: 'night' as const, id: data.nightKey }
-      : (data?.type === 'month' || data?.type === 'year') && data.period ? { kind: data.type, id: data.period }
-      : null;
-    if (!story) return; // other notification types aren't ours to clear
+    const target = notificationTarget(response?.notification.request.content.data);
+    if (!target) return;
     Notifications.clearLastNotificationResponseAsync().catch(() => undefined);
-    navigation.navigate('Story', story);
+    if (target.screen === 'story') navigation.navigate('Story', { kind: target.kind, id: target.id });
+    else if (target.screen === 'chat') navigation.navigate('SquadChat', { squadId: target.squadId });
+    else navigation.navigate('Main', { screen: target.tab });
   }, [response, navigation]);
+
+  // Opening the app pushes the weekend reminders back, so only someone who stays away gets one.
+  const weekend = profile ? profile.notify?.weekend !== false : null;
+  useEffect(() => {
+    if (!uid || weekend === null) return;
+    scheduleWeekendNudges(weekend);
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && scheduleWeekendNudges(weekend));
+    return () => sub.remove();
+  }, [uid, weekend]);
 
   // The taste store follows the signed-in user; the deck's remote config and
   // popularity scores warm up here so the first deck build has them.
@@ -219,7 +217,6 @@ export default function MainTabs() {
       />
     </Tab.Navigator>
     <OneTimeNotices />
-    <WrappedLocationSheet visible={askAutoNights} onDone={() => setAskAutoNights(false)} />
     </>
   );
 }

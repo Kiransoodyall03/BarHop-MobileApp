@@ -1,6 +1,7 @@
 // Visit-rule checks (MEMORY_MAP_WRAPPED_PLAN.md, Tests: deck-sim visits section).
 import {
   DWELL_MS,
+  fabState,
   isVisitVerified,
   needsRecentre,
   nextDwell,
@@ -38,6 +39,15 @@ export function runVisitCases(): void {
   check('visits: 14:59 min is not verified', !isVisitVerified(0, DWELL_MS - 1000, 10));
   check('visits: 51 m is not verified', !isVisitVerified(0, DWELL_MS, 51));
   check('visits: 15:00 min at 50 m is verified', isVisitVerified(0, DWELL_MS, 50));
+
+  const min = 60_000;
+  const fab = (visits: Parameters<typeof fabState>[0], now: number) => JSON.stringify(fabState(visits, now));
+  check('fab: no visit tonight offers Check in', fab([], 0) === '{"kind":"checkin"}');
+  check('fab: a new check-in counts down 15 min', fab([{ source: 'checkin', arrivedAt: 0 }], 0) === '{"kind":"countdown","minutes":15}');
+  check('fab: 14:30 in shows 1 min', fab([{ source: 'checkin', arrivedAt: 0 }], 14.5 * min) === '{"kind":"countdown","minutes":1}');
+  check('fab: 15:00 opens the camera', fab([{ source: 'checkin', arrivedAt: 0 }], 15 * min) === '{"kind":"camera"}');
+  check('fab: a dwell visit opens the camera at once', fab([{ source: 'dwell', arrivedAt: 10 * min }], 11 * min) === '{"kind":"camera"}');
+  check('fab: the newest check-in decides', fab([{ source: 'checkin', arrivedAt: 0 }, { source: 'checkin', arrivedAt: 20 * min }], 25 * min) === '{"kind":"countdown","minutes":10}');
 
   const strip = [venue('A', 0), venue('B', 20), venue('C', 40)];
   const jitter = feed(strip, [fix(0, 0), fix(18, 5), fix(25, 10), fix(5, 15)]);

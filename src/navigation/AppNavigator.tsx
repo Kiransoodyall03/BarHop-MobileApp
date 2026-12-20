@@ -4,6 +4,7 @@ import {
   DarkTheme,
   DefaultTheme,
   NavigationContainer,
+  type NavigatorScreenParams,
   type Theme,
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -13,7 +14,7 @@ import PaywallScreen from '../screens/PaywallScreen';
 import AreaSelectorScreen from '../screens/AreaSelectorScreen';
 import TutorialScreen from '../tutorial/TutorialScreen';
 import OnboardingNavigator from './OnboardingNavigator';
-import MainTabs from './MainTabs';
+import MainTabs, { type MainTabsParamList } from './MainTabs';
 import SquadChatScreen from '../screens/SquadChatScreen';
 import CaptureScreen from '../screens/CaptureScreen';
 import StoryScreen from '../screens/StoryScreen';
@@ -27,7 +28,7 @@ export type RootStackParamList = {
   Onboarding: undefined;
   // First-run walkthrough, shown once between onboarding and the main app.
   Tutorial: undefined;
-  Main: undefined;
+  Main: NavigatorScreenParams<MainTabsParamList> | undefined;
   // `source` records which upsell surface opened the paywall — useful for
   // conversion attribution later; nothing reads it yet.
   Paywall: { source?: string } | undefined;

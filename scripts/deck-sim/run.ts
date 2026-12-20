@@ -7,6 +7,7 @@ import { buildWorld, poolFor, ROSEBANK } from './fixtures';
 import { beginSection, check, FRIDAY_2130, guard, results, type Failure } from './harness';
 import { runRecordTables } from './records-cases';
 import { SCENARIOS } from './scenarios';
+import { runNotificationCases } from './notifications-cases';
 import { runVisitCases } from './visits-cases';
 import { runWrappedPhotoCases } from './wrapped-photos-cases';
 
@@ -38,6 +39,7 @@ for (const [name, fn] of SCENARIOS) section(`scenario ${name}`, () => fn(env));
 section('records case tables', runRecordTables);
 section('controller sessions', () => runControllerSessions(world));
 section('visits', runVisitCases);
+section('notifications', runNotificationCases);
 section('wrapped photos', runWrappedPhotoCases);
 
 const { checks, failures, notes } = results();

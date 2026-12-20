@@ -1,0 +1,61 @@
+# What EAS Build leaves out. EAS reads this INSTEAD of .gitignore, so keep the two
+# in step. The one difference: google-services.json is uploaded (Android push needs
+# it) but stays out of git, because this repo is public. To fetch it on a new machine:
+#   firebase apps:sdkconfig ANDROID 1:873319595338:android:dec88bf57522b3aae0d5b3 --project barhop-creator-webapp-ee9a8 --out google-services.json
+
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env
+.env*.local
+
+# Google Cloud service account keys (RevenueCat ↔ Play Developer API, Firebase
+# Admin). Defensive only — keep these OUTSIDE the repo entirely. A leaked key
+# grants whatever the account was granted, and revoking means re-issuing it.
+*service-account*.json
+*serviceaccount*.json
+gcp-*.json
+
+# typescript
+*.tsbuildinfo
+
+# generated native folders
+/ios
+/android
+
+# deck-sim build output (scripts/deck-sim)
+.deck-sim/
+firestore-debug.log
+
+# Not needed in a build
+screenshots/

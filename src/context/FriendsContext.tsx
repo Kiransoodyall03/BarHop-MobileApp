@@ -13,13 +13,17 @@ import type { Unsubscribe } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
 import {
   acceptFriendRequest,
+  addBlockedUid,
   listenToMyFriendships,
   listenToUserLikes,
   propagateSnapshotToFriendships,
   removeFriendship,
+  requestFriendship,
   sendFriendRequest,
   snapshotOf,
 } from '../services/friendService';
+import { confirmed } from '../services/memoryService';
+import { nightTokenFrom, unlinkEverywhere } from '../services/nightLinkService';
 import {
   registerForPushNotifications,
   sendMatchNotification,
@@ -52,11 +56,18 @@ interface FriendsContextValue {
    */
   likersByVenue: Record<string, FriendLiker[]>;
   addFriendByCode: (code: string) => Promise<void>;
+  /** From a public photo. The rules accept it only when both people are verified. */
+  addFriendByUid: (friendUid: string) => Promise<void>;
+  /** Blocks someone, and ends any friendship, request or night link with them. */
+  block: (theirUid: string) => Promise<void>;
   accept: (pairId: string) => Promise<void>;
   remove: (pairId: string) => Promise<void>;
   /** Code captured from a barhop://friend/{code} link, awaiting the UI. */
   pendingInviteCode: string | null;
   clearPendingInvite: () => void;
+  /** Token captured from a barhop://night/{token} link, awaiting the UI. */
+  pendingNightToken: string | null;
+  clearPendingNightToken: () => void;
   /**
    * Call right after a solo right-swipe. Notifies any friend who had already
    * liked the venue and returns their display names so the caller can show the
@@ -75,10 +86,14 @@ const EMPTY: FriendsContextValue = {
   matchesWith: () => [],
   likersByVenue: {},
   addFriendByCode: async () => {},
+  addFriendByUid: async () => {},
+  block: async () => {},
   accept: async () => {},
   remove: async () => {},
   pendingInviteCode: null,
   clearPendingInvite: () => {},
+  pendingNightToken: null,
+  clearPendingNightToken: () => {},
   announceLike: () => [],
 };
 
@@ -104,24 +119,24 @@ export function FriendsProvider({ children }: PropsWithChildren) {
   const [friendNaming, setFriendNaming] = useState<Record<string, boolean>>({});
   const [myLikes, setMyLikes] = useState<string[]>([]);
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(null);
+  const [pendingNightToken, setPendingNightToken] = useState<string | null>(null);
 
   // Invite links, both cold start (getInitialURL) and while running. Uses RN's
   // Linking rather than expo-linking, which is only a transitive dependency here.
   useEffect(() => {
-    Linking.getInitialURL()
-      .then((url) => {
-        const code = inviteCodeFrom(url);
-        if (code) setPendingInviteCode(code);
-      })
-      .catch(() => {});
-    const subscription = Linking.addEventListener('url', ({ url }) => {
+    const handle = (url: string | null) => {
       const code = inviteCodeFrom(url);
       if (code) setPendingInviteCode(code);
-    });
+      const token = nightTokenFrom(url);
+      if (token) setPendingNightToken(token);
+    };
+    Linking.getInitialURL().then(handle).catch(() => {});
+    const subscription = Linking.addEventListener('url', ({ url }) => handle(url));
     return () => subscription.remove();
   }, []);
 
   const clearPendingInvite = useCallback(() => setPendingInviteCode(null), []);
+  const clearPendingNightToken = useCallback(() => setPendingNightToken(null), []);
 
   useEffect(() => {
     if (!user) {
@@ -157,11 +172,13 @@ export function FriendsProvider({ children }: PropsWithChildren) {
 
   // Keep our denormalized snapshot (name / photo / push token) current on every
   // friendship. Only writes to documents that are actually stale, which is what
-  // stops this from looping against its own listener.
+  // stops this from looping against its own listener. A request I haven't
+  // answered gets nothing: my push token must not reach a stranger who asked.
   useEffect(() => {
     if (!user || !friendships.length) return;
     const mine = snapshotOf(profile);
     const stale = friendships.filter((friendship) => {
+      if (friendship.status !== 'accepted' && friendship.requestedBy !== user.uid) return false;
       const stored = friendship.profiles?.[user.uid];
       return (
         stored?.displayName !== mine.displayName ||
@@ -294,6 +311,30 @@ export function FriendsProvider({ children }: PropsWithChildren) {
     [user, profile]
   );
 
+  const addFriendByUid = useCallback(
+    async (friendUid: string) => {
+      if (!user) throw new Error('Not signed in');
+      await requestFriendship(user.uid, friendUid, snapshotOf(profile));
+    },
+    [user, profile]
+  );
+
+  const block = useCallback(
+    async (theirUid: string) => {
+      if (!user) throw new Error('Not signed in');
+      const friendship = friendships.find((f) => f.users.includes(theirUid));
+      // Started together: waiting for the first offline would leave the friendship in place.
+      await confirmed(
+        Promise.all([
+          addBlockedUid(user.uid, theirUid),
+          friendship && removeFriendship(friendship.id),
+          unlinkEverywhere(user.uid, theirUid),
+        ])
+      );
+    },
+    [user, friendships]
+  );
+
   const accept = useCallback(
     async (pairId: string) => {
       if (!user) throw new Error('Not signed in');
@@ -331,7 +372,10 @@ export function FriendsProvider({ children }: PropsWithChildren) {
   );
 
   const value = useMemo<FriendsContextValue>(() => {
-    const pending = friendships.filter((f) => f.status === 'pending');
+    const blocked = profile?.blockedUids ?? [];
+    const pending = friendships.filter(
+      (f) => f.status === 'pending' && !f.users.some((uid) => blocked.includes(uid))
+    );
     return {
       friends: accepted,
       pendingIncoming: pending.filter((f) => f.requestedBy !== user?.uid),
@@ -342,10 +386,14 @@ export function FriendsProvider({ children }: PropsWithChildren) {
       matchesWith,
       likersByVenue,
       addFriendByCode,
+      addFriendByUid,
+      block,
       accept,
       remove,
       pendingInviteCode,
       clearPendingInvite,
+      pendingNightToken,
+      clearPendingNightToken,
       announceLike,
     };
   }, [
@@ -358,10 +406,15 @@ export function FriendsProvider({ children }: PropsWithChildren) {
     matchesWith,
     likersByVenue,
     addFriendByCode,
+    addFriendByUid,
+    block,
     accept,
     remove,
     pendingInviteCode,
     clearPendingInvite,
+    pendingNightToken,
+    clearPendingNightToken,
+    profile?.blockedUids,
     announceLike,
   ]);
 

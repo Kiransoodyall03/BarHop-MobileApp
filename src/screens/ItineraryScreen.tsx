@@ -14,14 +14,22 @@ import MapView, { Marker, Polyline } from 'react-native-maps';
 import * as Location from 'expo-location';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
-import { useIsFocused } from '@react-navigation/native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import Avatar from '../components/Avatar';
+import MemoryFab from '../components/MemoryFab';
 import ProUpsellModal from '../components/ProUpsellModal';
+import VenueMemoriesSheet from '../components/VenueMemoriesSheet';
+import WrappedLocationSheet from '../components/WrappedLocationSheet';
+import { shouldAskForAutomaticNights } from '../components/WrappedProfileSection';
 import { useAuth } from '../context/AuthContext';
+import { useFriends } from '../context/FriendsContext';
 import { useSquad } from '../context/SquadContext';
 import { useConsumerSubscription } from '../hooks/useConsumerSubscription';
 import { useLiveLocationTracking } from '../hooks/useLiveLocationTracking';
+import { useMemoryFeed } from '../hooks/useMemoryFeed';
+import type { RootStackParamList } from '../navigation/AppNavigator';
 import {
   addStop,
   ItineraryLimitError,
@@ -29,12 +37,16 @@ import {
   listenToItinerary,
   removeStop,
 } from '../services/itineraryService';
+import type { Memory } from '../services/memoryService';
 import { fetchLikedVenueIds, fetchVenuesByIds } from '../services/venueService';
+import { automaticNightsAvailable, automaticNightsOn, listedVenues } from '../services/visitService';
 import { estimateTravel } from '../utils/geo';
 import { openInMaps, openInUber } from '../utils/deepLinks';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { inkScrim, type ThemeColors } from '../theme/colors';
-import type { Itinerary, ItineraryStop, VenueWithId } from '../types';
+import { friendUidOf, type Itinerary, type ItineraryStop, type VenueWithId } from '../types';
+import { toDate } from '../utils/timestamps';
+import type { VisitVenue } from '../utils/visits';
 
 // Fallback map center: Johannesburg CBD (launch market).
 const DEFAULT_REGION = {
@@ -44,9 +56,46 @@ const DEFAULT_REGION = {
   longitudeDelta: 0.09,
 };
 
+const NOBODY: string[] = []; // one array, so the feed isn't recomputed on every render
+
+// A memory pin: the venue's newest photo.
+function MemoryPin({ memory, venue, onPress, styles }: {
+  memory: Memory;
+  venue: VisitVenue;
+  onPress: () => void;
+  styles: ReturnType<typeof createStyles>;
+}) {
+  // Android draws a marker as a bitmap: keep redrawing only until the photo is in it.
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setDrawn(true), 15_000); // a dead link must not redraw forever
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <Marker
+      coordinate={{ latitude: venue.latitude, longitude: venue.longitude }}
+      anchor={{ x: 0.5, y: 0.5 }}
+      tracksViewChanges={!drawn}
+      onPress={onPress}
+      accessibilityLabel={`Photos at ${venue.name}`}
+    >
+      <View style={styles.memoryPin}>
+        <Image
+          source={{ uri: memory.backUrl }}
+          style={styles.memoryThumb}
+          resizeMethod="resize"
+          onLoad={() => setTimeout(() => setDrawn(true), 300)}
+        />
+      </View>
+    </Marker>
+  );
+}
+
 export default function ItineraryScreen() {
   const { user, profile } = useAuth();
   const { squadId, isInSquad, matchedVenueIds, squad } = useSquad();
+  const { friends } = useFriends();
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
   const tabBarHeight = useBottomTabBarHeight();
   const { colors } = useTheme();
@@ -72,6 +121,46 @@ export default function ItineraryScreen() {
     squadId: isInSquad ? squadId : null,
     enabled: isFocused && hasLocationPermission,
   });
+
+  // ── Memory map ──
+  const [planVisible, setPlanVisible] = useState(true);
+  const [venues, setVenues] = useState<VisitVenue[]>([]);
+  const [openVenue, setOpenVenue] = useState<VisitVenue | null>(null);
+  const [askAutoNights, setAskAutoNights] = useState(false);
+  const uid = user?.uid ?? null;
+  const activeSquadId = isInSquad ? squadId : null;
+  const blocked = profile?.blockedUids ?? NOBODY;
+  const friendUids = useMemo(() => friends.map((f) => friendUidOf(f, uid ?? '')), [friends, uid]);
+  const feed = useMemoryFeed({ active: isFocused, uid, friendUids, squadId: activeSquadId, blocked });
+
+  const storedLocation = useRef(profile?.location);
+  storedLocation.current = profile?.location;
+  useEffect(() => {
+    if (!isFocused) return;
+    let live = true;
+    listedVenues(storedLocation.current ?? null).then((v) => live && setVenues(v));
+    // Asked once, the first time the map opens. The fallback build can't track, so it never asks.
+    Promise.all([automaticNightsAvailable(), shouldAskForAutomaticNights(), automaticNightsOn()]).then(
+      ([available, ask, on]) => live && available && ask && !on && setAskAutoNights(true)
+    );
+    return () => {
+      live = false;
+    };
+  }, [isFocused]);
+
+  // One pin per listed venue, showing its newest photo. An unlisted venue gets none.
+  const memoryPins = useMemo(() => {
+    const newest = new Map<string, Memory>();
+    const at = (m: Memory) => toDate(m.createdAt)?.getTime() ?? Infinity; // still being saved = newest
+    for (const m of Object.values(feed).flat() as Memory[]) {
+      const current = newest.get(m.venueKey);
+      if (!current || at(m) > at(current)) newest.set(m.venueKey, m);
+    }
+    return venues.flatMap((venue) => {
+      const memory = newest.get(venue.venueKey);
+      return memory ? [{ venue, memory }] : [];
+    });
+  }, [feed, venues]);
 
   useEffect(() => {
     if (!planKey) return;
@@ -196,7 +285,7 @@ export default function ItineraryScreen() {
           style={StyleSheet.absoluteFill}
           initialRegion={initialRegion}
         >
-          {mappedStops.map((stop, index) => (
+          {planVisible && mappedStops.map((stop, index) => (
             <Marker
               key={stop.venueId}
               coordinate={{
@@ -266,7 +355,7 @@ export default function ItineraryScreen() {
                   </Marker>
                 );
               })}
-          {mappedStops.length >= 2 && (
+          {planVisible && mappedStops.length >= 2 && (
             <Polyline
               coordinates={mappedStops.map((stop) => ({
                 latitude: stop.coords!.latitude,
@@ -277,17 +366,40 @@ export default function ItineraryScreen() {
               lineDashPattern={[10, 8]}
             />
           )}
+          {memoryPins.map(({ venue, memory }) => (
+            <MemoryPin
+              key={`${venue.venueKey}:${memory.id}`}
+              memory={memory}
+              venue={venue}
+              onPress={() => setOpenVenue(venue)}
+              styles={styles}
+            />
+          ))}
         </MapView>
 
         <View style={[styles.mapHeader, { top: insets.top + 8 }]}>
           <View style={styles.planPill}>
-            <Text style={styles.planPillText}>
+            <Text style={styles.planPillText} numberOfLines={1}>
               {isInSquad
                 ? `🍻 Squad plan · ${squad?.members.length ?? 0} members · live`
                 : 'Solo plan'}
             </Text>
           </View>
+          <MapButton
+            icon={planVisible ? 'eye-outline' : 'eye-off-outline'}
+            label={planVisible ? 'Hide the plan on the map' : 'Show the plan on the map'}
+            onPress={() => setPlanVisible((v) => !v)}
+            styles={styles}
+            colors={colors}
+          />
+          <MapButton icon="trophy-outline" label="Leaderboard" onPress={() => navigation.navigate('Leaderboard')} styles={styles} colors={colors} />
+          <MapButton icon="qr-code-outline" label="Link my night" onPress={() => navigation.navigate('NightLink')} styles={styles} colors={colors} />
         </View>
+        <MemoryFab
+          active={isFocused}
+          style={styles.fab}
+          onOpenCamera={(venueKey) => navigation.navigate('Capture', { venueKey })}
+        />
       </View>
 
       {/* ── Stop list (bottom ~40%) ────────────────────────────────────── */}
@@ -378,7 +490,43 @@ export default function ItineraryScreen() {
         source="itinerary"
         onClose={() => setUpsellVisible(false)}
       />
+
+      {uid ? (
+        <VenueMemoriesSheet
+          venue={isFocused ? openVenue : null} // a modal would cover a screen opened from a link or notification
+          feed={feed}
+          uid={uid}
+          squadId={activeSquadId}
+          blocked={blocked}
+          onClose={() => setOpenVenue(null)}
+          onShare={(kind, id) => {
+            setOpenVenue(null);
+            navigation.navigate('Story', { kind, id });
+          }}
+        />
+      ) : null}
+      <WrappedLocationSheet visible={askAutoNights} onDone={() => setAskAutoNights(false)} />
     </View>
+  );
+}
+
+function MapButton({ icon, label, onPress, styles, colors }: {
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  onPress: () => void;
+  styles: ReturnType<typeof createStyles>;
+  colors: ThemeColors;
+}) {
+  return (
+    <Pressable
+      style={({ pressed }) => [styles.mapButton, pressed && styles.dim]}
+      onPress={onPress}
+      hitSlop={5}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+    >
+      <Ionicons name={icon} size={18} color={colors.text} />
+    </Pressable>
   );
 }
 
@@ -542,8 +690,23 @@ const createStyles = (colors: ThemeColors) =>
     container: { flex: 1, backgroundColor: colors.background },
 
     mapArea: { flex: 6 },
-    mapHeader: { position: 'absolute', left: 16, right: 16, alignItems: 'flex-start' },
+    mapHeader: { position: 'absolute', left: 16, right: 16, flexDirection: 'row', alignItems: 'center', gap: 8 },
+    mapButton: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.tabBarBg,
+      borderColor: colors.border,
+      borderWidth: 1,
+    },
+    fab: { position: 'absolute', right: 16, bottom: 16 },
+    memoryPin: { width: 50, height: 50, borderRadius: 12, borderWidth: 3, borderColor: colors.primary, backgroundColor: '#FFFFFF', overflow: 'hidden' },
+    memoryThumb: { width: '100%', height: '100%' },
     planPill: {
+      flexShrink: 1,
+      marginRight: 'auto',
       backgroundColor: colors.tabBarBg,
       borderColor: colors.border,
       borderWidth: 1,

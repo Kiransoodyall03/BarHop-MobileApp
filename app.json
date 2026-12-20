@@ -13,6 +13,7 @@
     },
     "android": {
       "package": "com.barhop.mobile",
+      "googleServicesFile": "./google-services.json",
       "config": {
         "googleMaps": {
           "apiKey": "AIzaSyDUhd9QPtzOIivCoiYS2L18QjjQlumwh5I"

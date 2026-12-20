@@ -131,7 +131,20 @@ export async function sendFriendRequest(
   if (friendUid === myUid) {
     throw new FriendRequestError('self', "That's your own code!");
   }
+  await requestFriendship(myUid, friendUid, mySnapshot, code.trim().toUpperCase());
+  return { friendUid };
+}
 
+/**
+ * Requests a friendship by uid. The rules want either `viaCode` (their friend
+ * code) or both people verified, and refuse someone they blocked.
+ */
+export async function requestFriendship(
+  myUid: string,
+  friendUid: string,
+  mySnapshot: FriendProfileSnapshot,
+  viaCode?: string
+): Promise<void> {
   const pairId = friendshipIdFor(myUid, friendUid);
   const ref = doc(db, 'friendships', pairId);
 
@@ -168,12 +181,11 @@ export async function sendFriendRequest(
       status: 'pending',
       requestedBy: myUid,
       profiles: { [myUid]: mySnapshot },
+      ...(viaCode ? { viaCode } : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   });
-
-  return { friendUid };
 }
 
 /** Accepts an inbound request, adding our own denormalized snapshot. */
@@ -198,6 +210,11 @@ export async function acceptFriendRequest(
  */
 export async function removeFriendship(pairId: string): Promise<void> {
   await deleteDoc(doc(db, 'friendships', pairId));
+}
+
+/** Adds someone to my block list. FriendsContext.block also ends the friendship and night links. */
+export async function addBlockedUid(myUid: string, theirUid: string): Promise<void> {
+  await setDoc(doc(db, 'users', myUid), { blockedUids: arrayUnion(theirUid) }, { merge: true });
 }
 
 /** Live list of every friendship this user is part of, pending or accepted. */

@@ -100,9 +100,11 @@ const squadDoc = (uid, pin) => ({
 
 async function main() {
   console.log(`Rules: ${path.basename(RULES_FILE)}\n`);
-  await emulatorRequest('PUT', `/emulator/v1/projects/${PROJECT_ID}:securityRules`, {
-    rules: { files: [{ name: 'firestore.rules', content: fs.readFileSync(RULES_FILE, 'utf8') }] },
+  const source = fs.readFileSync(RULES_FILE, 'utf8');
+  const loadRules = (content) => emulatorRequest('PUT', `/emulator/v1/projects/${PROJECT_ID}:securityRules`, {
+    rules: { files: [{ name: 'firestore.rules', content }] },
   });
+  await loadRules(source);
   await emulatorRequest('DELETE', `/emulator/v1/projects/${PROJECT_ID}/databases/(default)/documents`);
 
   const host = await signedInClient('host');
@@ -330,17 +332,210 @@ async function main() {
 
   // ── Memory Map + Wrapped, slice B checks (memories, likes, links, reports, friendships) ──
   {
-    // Interim memories block: owner-only reads, no client writes.
-    await emulatorRequest('PATCH', `/v1/projects/${PROJECT_ID}/databases/(default)/documents/memories/m1`, {
-      fields: { ownerId: { stringValue: host.uid }, visibility: { stringValue: 'public' }, nightKey: { stringValue: '2026-11-06' } },
+    const { Timestamp, increment, orderBy, limit } = require('firebase/firestore');
+    const friend = joiner; // made a friend and a squad member below
+    const night = '2026-11-27'; // the night of the visits seeded in the slice A block
+    const BUCKET = 'https://firebasestorage.googleapis.com/v0/b/barhop-creator-webapp-ee9a8.firebasestorage.app/o/';
+    const urls = (uid, id, visibility) => ({
+      backUrl: `${BUCKET}memories%2F${uid}%2F${visibility}%2F${id}_back.jpg?alt=media&token=t`,
+      frontUrl: `${BUCKET}memories%2F${uid}%2F${visibility}%2F${id}_front.jpg?alt=media&token=t`,
     });
-    await expect('owner gets their own photo', true, () => getDoc(doc(host.db, 'memories', 'm1')));
-    await expect('owner lists their photos for a period', true, () =>
-      getDocs(query(collection(host.db, 'memories'), where('ownerId', '==', host.uid), where('nightKey', '>=', '2026-11-01'), where('nightKey', '<=', '2026-11-31'))));
-    await expect('another user gets your photo', false, () => getDoc(doc(stranger.db, 'memories', 'm1')));
-    await expect('another user lists your photos', false, () =>
-      getDocs(query(collection(stranger.db, 'memories'), where('ownerId', '==', host.uid))));
-    await expect('a client writes a photo doc', false, () => setDoc(doc(host.db, 'memories', 'm2'), { ownerId: host.uid }));
+    const memory = (id, visibility, extra = {}) => ({
+      ownerId: host.uid, ownerName: 'Host', ownerPhoto: null, venueKey: 'fsq123', venueName: 'Hallmark', ...urls(host.uid, id, visibility),
+      visibility, nightKey: night, likeCount: 0, hidden: false, createdAt: serverTimestamp(), people: 'solo', ...extra,
+    });
+    const mem = (client, id) => doc(client.db, 'memories', id);
+    const post = (id, visibility, extra) => setDoc(mem(host, id), memory(id, visibility, extra));
+    const seed = (docPath, fields, mask = '') =>
+      emulatorRequest('PATCH', `/v1/projects/${PROJECT_ID}/databases/(default)/documents/${docPath}${mask}`, { fields });
+    const photos = (client, ...q) => getDocs(query(collection(client.db, 'memories'), ...q));
+    const pairRef = (client, other) => doc(client.db, 'friendships', [client.uid, other.uid].sort().join('_'));
+
+    // host + friend: accepted friends, and a live squad together. stranger stays outside both.
+    await seed(pairRef(host, friend).path, {
+      users: { arrayValue: { values: [{ stringValue: host.uid }, { stringValue: friend.uid }] } },
+      status: { stringValue: 'accepted' }, requestedBy: { stringValue: host.uid },
+    });
+    await seed('squads/night-squad', {
+      hostId: { stringValue: host.uid }, isActive: { booleanValue: true },
+      members: { arrayValue: { values: [{ stringValue: host.uid }, { stringValue: friend.uid }] } },
+    });
+    // The slice A block made host and stranger friends; these checks need a real stranger.
+    await deleteDoc(pairRef(host, stranger));
+
+    // Posting
+    await expect('post a public photo after a 20 min old visit', true, () => post('pub', 'public'));
+    await expect('post a friends photo', true, () => post('fri', 'friends'));
+    await expect('post a squad photo', true, () => post('squ', 'squad', { squadId: 'night-squad' }));
+    await expect('post a private photo', true, () => post('pri', 'private', { ownerPhoto: `${BUCKET}avatars%2F${host.uid}.jpg?alt=media&token=t&v=1` }));
+    await expect('post at a venue with no visit', false, () => post('x1', 'public', { venueKey: 'never' }));
+    await expect('post on a check-in younger than 15 min', false, () => post('x2', 'public', { venueKey: 'fsq456' }));
+    await expect('post with an outside ownerPhoto', false, () => post('x3', 'public', { ownerPhoto: 'https://evil.test/a.jpg' }));
+    await expect("post with another user's avatar", false, () => post('x3', 'public', { ownerPhoto: `${BUCKET}avatars%2F${stranger.uid}.jpg?alt=media` }));
+    await expect('post with an outside photo URL', false, () => post('x4', 'public', { backUrl: 'https://evil.test/a.jpg' }));
+    await expect('post a private photo whose file sits in public/', false, () => post('x5', 'private', urls(host.uid, 'x5', 'public')));
+    await expect('post with likes already on it', false, () => post('x6', 'public', { likeCount: 5 }));
+    await expect('post with an unknown people value', false, () => post('x7', 'public', { people: 'everyone' }));
+    await expect('post a photo as someone else', false, () => setDoc(mem(stranger, 'x8'), memory('x8', 'public')));
+    // A real, old enough visit, so only the squad check can refuse this one.
+    await seed(`visits/${stranger.uid}_fsq123_${night}`, { ownerId: { stringValue: stranger.uid }, arrivedAt: { timestampValue: new Date(Date.now() - 20 * 60e3).toISOString() } });
+    const strangerPost = (id, visibility, extra) =>
+      setDoc(mem(stranger, id), memory(id, visibility, { ownerId: stranger.uid, ...urls(stranger.uid, id, visibility), ...extra }));
+    await expect('a non-member posts a squad photo', false, () => strangerPost('x9', 'squad', { squadId: 'night-squad' }));
+    await expect('the same person posts a public photo', true, () => strangerPost('str', 'public'));
+
+    // Reading
+    const PUBLIC = [where('visibility', '==', 'public'), where('hidden', '==', false)];
+    const NEWEST = [orderBy('createdAt', 'desc'), limit(50)];
+    await expect('stranger gets a public photo', true, () => getDoc(mem(stranger, 'pub')));
+    await expect('public query', true, () => photos(stranger, ...PUBLIC, ...NEWEST));
+    await expect('public query for one venue', true, () => photos(stranger, ...PUBLIC, where('venueKey', '==', 'fsq123'), ...NEWEST));
+    await expect('public query without hidden == false', false, () => photos(stranger, where('visibility', '==', 'public')));
+    await expect('friend gets a friends photo', true, () => getDoc(mem(friend, 'fri')));
+    await expect('per-friend query', true, () => photos(friend, where('ownerId', '==', host.uid), where('visibility', '==', 'friends'), ...NEWEST));
+    await expect('per-friend query for one night', true, () =>
+      photos(friend, where('ownerId', '==', host.uid), where('visibility', '==', 'friends'), where('nightKey', '==', night)));
+    await expect('friends query using in', false, () => photos(friend, where('ownerId', 'in', [host.uid, stranger.uid]), where('visibility', '==', 'friends')));
+    await expect('stranger gets a friends photo', false, () => getDoc(mem(stranger, 'fri')));
+    await expect('stranger runs the friends query on you', false, () => photos(stranger, where('ownerId', '==', host.uid), where('visibility', '==', 'friends')));
+    const SQUAD = [where('squadId', '==', 'night-squad'), where('visibility', '==', 'squad')];
+    await expect('squad member gets a squad photo', true, () => getDoc(mem(friend, 'squ')));
+    await expect('squad query', true, () => photos(friend, ...SQUAD, ...NEWEST));
+    await expect('non-member gets a squad photo', false, () => getDoc(mem(stranger, 'squ')));
+    await expect('non-member runs the squad query', false, () => photos(stranger, ...SQUAD));
+    await expect('a friend gets a private photo', false, () => getDoc(mem(friend, 'pri')));
+    await expect('owner gets a private photo', true, () => getDoc(mem(host, 'pri')));
+    await expect('own photos, newest first', true, () => photos(host, where('ownerId', '==', host.uid), ...NEWEST));
+    await expect('own photos for a period', true, () =>
+      photos(host, where('ownerId', '==', host.uid), where('nightKey', '>=', '2026-11-01'), where('nightKey', '<=', '2026-11-31')));
+    await expect('another user lists all your photos', false, () => photos(friend, where('ownerId', '==', host.uid)));
+
+    // Likes
+    const likeDoc = (client, id, uid = client.uid) => doc(client.db, 'memories', id, 'likes', uid);
+    const like = (client, id, step = 1) => {
+      const batch = writeBatch(client.db);
+      if (step > 0) batch.set(likeDoc(client, id), { createdAt: serverTimestamp() });
+      else batch.delete(likeDoc(client, id));
+      batch.update(mem(client, id), { likeCount: increment(step) });
+      return batch.commit();
+    };
+    await expect('own like doc before it exists', true, () => getDoc(likeDoc(stranger, 'pub')));
+    await expect('a like without the +1', false, () => setDoc(likeDoc(stranger, 'pub'), { createdAt: serverTimestamp() }));
+    await expect('a +2', false, () => {
+      const batch = writeBatch(stranger.db);
+      batch.set(likeDoc(stranger, 'pub'), { createdAt: serverTimestamp() });
+      batch.update(mem(stranger, 'pub'), { likeCount: increment(2) });
+      return batch.commit();
+    });
+    await expect('like a public photo', true, () => like(stranger, 'pub'));
+    await expect('a second +1 while the like exists', false, () => updateDoc(mem(stranger, 'pub'), { likeCount: increment(1) }));
+    await expect('like twice', false, () => like(stranger, 'pub'));
+    await expect('read who liked it', false, () => getDoc(likeDoc(host, 'pub', stranger.uid)));
+    await expect('-1 while keeping the like', false, () => updateDoc(mem(stranger, 'pub'), { likeCount: increment(-1) }));
+    await expect('delete the like without the -1', false, () => deleteDoc(likeDoc(stranger, 'pub')));
+    await expect('unlike', true, () => like(stranger, 'pub', -1));
+    await expect('like your own photo', false, () => like(host, 'pub'));
+    await expect('like a friends photo', false, () => like(friend, 'fri'));
+
+    // Owner edits
+    await expect('owner moves a photo to private', true, () => updateDoc(mem(host, 'pub'), { visibility: 'private', ...urls(host.uid, 'pub', 'private') }));
+    await expect('stranger gets it after that', false, () => getDoc(mem(stranger, 'pub')));
+    await expect('owner changes visibility but keeps the old file URLs', false, () => updateDoc(mem(host, 'pub'), { visibility: 'public' }));
+    await expect('owner moves it to the squad', true, () =>
+      updateDoc(mem(host, 'pub'), { visibility: 'squad', squadId: 'night-squad', ...urls(host.uid, 'pub', 'squad') }));
+    await expect('owner moves it back to public', true, () =>
+      updateDoc(mem(host, 'pub'), { visibility: 'public', squadId: deleteField(), ...urls(host.uid, 'pub', 'public') }));
+    await expect('owner sets hidden', false, () => updateDoc(mem(host, 'pub'), { hidden: true }));
+    await expect('owner edits the venue', false, () => updateDoc(mem(host, 'pub'), { venueName: 'Elsewhere' }));
+    await expect("stranger edits someone's visibility", false, () => updateDoc(mem(stranger, 'pub'), { visibility: 'private' }));
+    await expect("stranger deletes someone's photo", false, () => deleteDoc(mem(stranger, 'pub')));
+
+    // Reports and a server hide
+    const report = (client, id, data) => setDoc(doc(client.db, 'reports', id), { memoryId: 'pub', reason: 'Nudity', createdAt: serverTimestamp(), ...data });
+    await expect('report a photo', true, () => report(stranger, `pub_${stranger.uid}`));
+    await expect('report the same photo again', false, () => report(stranger, `pub_${stranger.uid}`));
+    await expect("a report under someone else's uid", false, () => report(stranger, `pub_${friend.uid}`));
+    await expect('a report whose memoryId does not match its id', false, () => report(friend, `pub_${friend.uid}`, { memoryId: 'fri' }));
+    await expect('read a report', false, () => getDoc(doc(stranger.db, 'reports', `pub_${stranger.uid}`)));
+    await seed('memories/pub', { hidden: { booleanValue: true } }, '?updateMask.fieldPaths=hidden');
+    await expect('stranger gets a hidden public photo', false, () => getDoc(mem(stranger, 'pub')));
+    await expect('like a hidden photo', false, () => like(stranger, 'pub'));
+    await expect('owner still gets their hidden photo', true, () => getDoc(mem(host, 'pub')));
+
+    // Night links: one QR links one person, for one night.
+    const token = '0f9d3a52-1111-4222-8333-444455556666';
+    const inMinutes = (m) => Timestamp.fromMillis(Date.now() + m * 60e3);
+    const invite = (client, id, data = {}) => setDoc(doc(client.db, 'nightInvites', id), { ownerId: client.uid, nightKey: night, expiresAt: inMinutes(8), ...data });
+    const linkRef = (client, other, key = night) => doc(client.db, 'nightLinks', `${[client.uid, other.uid].sort().join('_')}_${key}`);
+    const link = (client, other, tok, { keepInvite = false, key = night } = {}) => {
+      const batch = writeBatch(client.db);
+      batch.set(linkRef(client, other, key), { users: [client.uid, other.uid].sort(), nightKey: key, token: tok, createdAt: serverTimestamp() });
+      if (!keepInvite) batch.delete(doc(client.db, 'nightInvites', tok));
+      return batch.commit();
+    };
+    const LINKED = (v) => [where('ownerId', '==', host.uid), where('nightKey', '==', night), where('visibility', '==', v)];
+    await expect('an invite that lasts an hour', false, () => invite(host, token, { expiresAt: inMinutes(60) }));
+    await expect('an invite for someone else', false, () => invite(host, token, { ownerId: friend.uid }));
+    await expect('a night invite', true, () => invite(host, token));
+    await expect('the scanner gets the invite', true, () => getDoc(doc(stranger.db, 'nightInvites', token)));
+    await expect('list invites', false, () => getDocs(collection(stranger.db, 'nightInvites')));
+    await expect('delete an invite without linking', false, () => deleteDoc(doc(stranger.db, 'nightInvites', token)));
+    await expect('link without an invite', false, () => link(stranger, host, 'no-such-token-no-such-token-no-such'));
+    await expect('link but keep the invite alive', false, () => link(stranger, host, token, { keepInvite: true }));
+    await expect('link for another night', false, () => link(stranger, host, token, { key: '2026-11-28' }));
+    await expect('link to yourself', false, () => link(host, host, token));
+    await expect('linked query before linking', false, () => photos(stranger, ...LINKED('friends')));
+    await expect('your own link before it exists', true, () => getDoc(linkRef(stranger, host)));
+    await expect('scan: link and delete the invite in one batch', true, () => link(stranger, host, token));
+    await expect('a third person links with the same token', false, () => link(friend, host, token));
+    await expect('list your links', true, () => getDocs(query(collection(stranger.db, 'nightLinks'), where('users', 'array-contains', stranger.uid))));
+    await expect('another user gets your link', false, () => getDoc(doc(friend.db, linkRef(stranger, host).path)));
+    for (const v of ['public', 'friends', 'squad']) await expect(`linked query: ${v}`, true, () => photos(stranger, ...LINKED(v)));
+    await expect('linked query: private', false, () => photos(stranger, ...LINKED('private')));
+    await expect('linked user gets a private photo', false, () => getDoc(mem(stranger, 'pri')));
+    await expect('rewrite a link', false, () => updateDoc(linkRef(stranger, host), { nightKey: '2026-11-28' }));
+    await expect('the other person unlinks', true, () => deleteDoc(linkRef(host, stranger)));
+    await expect('linked query after unlinking', false, () => photos(stranger, ...LINKED('friends')));
+    await seed(`nightInvites/${token}`, {
+      ownerId: { stringValue: host.uid }, nightKey: { stringValue: night }, expiresAt: { timestampValue: new Date(Date.now() - 60e3).toISOString() },
+    });
+    await expect('link with an expired invite', false, () => link(stranger, host, token));
+    await expect('owner deletes their invite', true, () => deleteDoc(doc(host.db, 'nightInvites', token)));
+
+    // Server-only docs
+    await expect('get a verifiedUsers doc', true, () => getDoc(doc(stranger.db, 'verifiedUsers', host.uid)));
+    await expect('verify yourself', false, () => setDoc(doc(stranger.db, 'verifiedUsers', stranger.uid), { verifiedAt: serverTimestamp() }));
+    await expect('read the leaderboard', true, () => getDoc(doc(stranger.db, 'leaderboard', 'venues')));
+    await expect('write the leaderboard', false, () => setDoc(doc(stranger.db, 'leaderboard', 'venues'), { rows: [] }));
+
+    // Friend codes and requests
+    await seed('friendCodes/HOST23', { uid: { stringValue: host.uid } });
+    await expect('get a friend code', true, () => getDoc(doc(stranger.db, 'friendCodes', 'HOST23')));
+    await expect('list friend codes', false, () => getDocs(collection(stranger.db, 'friendCodes')));
+    const request = (client, other, extra = {}) =>
+      setDoc(pairRef(client, other), { users: [client.uid, other.uid], status: 'pending', requestedBy: client.uid, profiles: {}, ...extra });
+    await expect("a request stored under someone else's pair id", false, () =>
+      setDoc(pairRef(stranger, host), { users: [stranger.uid, friend.uid], status: 'pending', requestedBy: stranger.uid, profiles: {} }));
+    await expect('part 1: a 1.3.0 request without viaCode', true, () => request(stranger, host));
+    await deleteDoc(pairRef(stranger, host));
+
+    // The same file with the part 2 line switched on.
+    const part2 = source.replace('// PART2 ', '');
+    if (part2 === source) throw new Error('PART2 marker not found: if part 2 is live, drop the part 1 check above');
+    await loadRules(part2);
+    await expect('part 2: request with no code, not verified', false, () => request(stranger, host));
+    await expect("part 2: request with someone else's code", false, () => request(stranger, friend, { viaCode: 'HOST23' }));
+    await expect('part 2: request by code', true, () => request(stranger, host, { viaCode: 'HOST23' }));
+    await deleteDoc(pairRef(stranger, host));
+    await seed(`verifiedUsers/${stranger.uid}`, { verifiedAt: { timestampValue: new Date().toISOString() } });
+    await expect('part 2: request by uid, only one verified', false, () => request(stranger, host));
+    await seed(`verifiedUsers/${host.uid}`, { verifiedAt: { timestampValue: new Date().toISOString() } });
+    await expect('part 2: request by uid, both verified', true, () => request(stranger, host));
+    await deleteDoc(pairRef(stranger, host));
+    await expect('owner blocks someone', true, () => setDoc(doc(host.db, 'users', host.uid), { blockedUids: arrayUnion(stranger.uid) }, { merge: true }));
+    await expect('part 2: request to someone who blocked you', false, () => request(stranger, host));
+    await expect('part 2: request by code to someone who blocked you', false, () => request(stranger, host, { viaCode: 'HOST23' }));
+    await expect('owner deletes their photo', true, () => deleteDoc(mem(host, 'fri')));
   }
 
   console.log(`\n${failures ? `${failures} FAILED` : 'All rule checks passed'}`);

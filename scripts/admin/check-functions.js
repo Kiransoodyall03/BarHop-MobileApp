@@ -23,6 +23,8 @@ const stubs = {
     defineInt: (n, o) => ({ value: () => o.default }),
   },
   'firebase-functions/v2': { logger: console },
+  'firebase-functions/v2/https': { onCall: (opts, fn) => fn, onRequest: (opts, fn) => fn, HttpsError: Error },
+  'firebase-functions/v2/firestore': { onDocumentCreated: (path, fn) => fn, onDocumentUpdated: (path, fn) => fn, onDocumentWritten: (path, fn) => fn },
   'firebase-admin': {},
 };
 const realLoad = Module._load;
@@ -227,5 +229,130 @@ const place = {
 }
 
 // ── Memory Map + Wrapped, slice B asserts (countReports, publishLeaderboard, Didit, getItineraryRoute) ──
+{
+  Module._load = (request, ...rest) => stubs[request] ?? realLoad(request, ...rest);
+  const board = require(path.join(fns, 'publishLeaderboard.js'))._pure;
+  const didit = require(path.join(fns, 'didit.js'))._pure;
+  const { countReports } = require(path.join(fns, 'countReports.js'));
+  Module._load = realLoad;
 
-console.log('check-functions: all assertions passed');
+  // The week starts on Monday's night, so Sunday night still belongs to the week before.
+  assert.strictEqual(board.weekKeyOf('2026-12-14'), '2026-12-14'); // a Monday
+  assert.strictEqual(board.weekKeyOf('2026-12-20'), '2026-12-14'); // that Sunday
+  assert.strictEqual(board.weekKeyOf('2027-01-01'), '2026-12-28'); // across the year
+
+  const m = (ownerId, venueKey, visibility, likeCount, extra = {}) =>
+    ({ ownerId, ownerName: ownerId.toUpperCase(), ownerPhoto: null, venueKey, visibility, likeCount, hidden: false, ...extra });
+  const rows = board.rowsFrom([
+    m('a', 'bar1', 'public', 5, { ownerName: 'New name', ownerPhoto: 'p' }),
+    m('b', 'bar2', 'private', 20),
+    m('c', 'bar3', 'public', 30, { hidden: true }),
+    m('a', 'bar2', 'public', 1, { ownerName: 'Old name' }),
+    m('d', 'bar2', 'public', 7),
+    m('e', 'bar4', 'public', 0),
+  ]);
+  assert.deepStrictEqual(rows.venues, [{ key: 'bar2', likes: 8 }, { key: 'bar1', likes: 5 }]);
+  assert.deepStrictEqual(rows.users, [{ key: 'd', name: 'D', likes: 7 }, { key: 'a', name: 'New name', photo: 'p', likes: 6 }]);
+
+  // Didit: only Approved verifies; only a final result deletes the session.
+  for (const s of ['Declined', 'In Review', 'In Progress', 'Not Started', 'Abandoned', 'Expired', 'Kyc Expired', 'approved', undefined]) {
+    assert.strictEqual(didit.outcomeOf(s).verify, false, String(s));
+  }
+  assert.deepStrictEqual(didit.outcomeOf('Approved'), { verify: true, finished: true });
+  assert.strictEqual(didit.outcomeOf('Declined').finished, true);
+  assert.strictEqual(didit.outcomeOf('In Review').finished, false);
+
+  const body = Buffer.from('{"status":"Approved"}');
+  const sig = require('crypto').createHmac('sha256', 'k').update(body).digest('hex');
+  const now = 1_800_000_000_000;
+  assert.strictEqual(didit.validSignature(body, sig, '1800000000', 'k', now), true);
+  assert.strictEqual(didit.validSignature(Buffer.from('{"status":"Declined"}'), sig, '1800000000', 'k', now), false);
+  assert.strictEqual(didit.validSignature(body, sig, '1799999000', 'k', now), false); // replayed
+  assert.strictEqual(didit.validSignature(body, sig, undefined, 'k', now), false);
+  assert.strictEqual(didit.validSignature(body, undefined, '1800000000', 'k', now), false);
+  assert.strictEqual(didit.validSignature(body, require('crypto').createHmac('sha256', '').update(body).digest('hex'), '1800000000', '', now), false); // unset secret
+  assert.strictEqual(typeof countReports, 'function');
+}
+
+// ── socialPushes: who gets told what ──
+async function checkSocialPushes() {
+  const admin = {};
+  Module._load = (request, ...rest) => (request === 'firebase-admin' ? admin : stubs[request] ?? realLoad(request, ...rest));
+  const { triggers, _pure: sp } = require(path.join(fns, 'socialPushes.js'));
+  Module._load = realLoad;
+
+  const pending = { users: ['a', 'b'], status: 'pending', requestedBy: 'b', profiles: { b: { displayName: ' Bo\nBo ' } } };
+  const accepted = { ...pending, status: 'accepted', profiles: { ...pending.profiles, a: { displayName: 'Ann' } } };
+  assert.strictEqual(sp.friendshipPush(undefined, pending).to, 'a');
+  assert.ok(sp.friendshipPush(undefined, pending).message.body.startsWith('Bo Bo wants'));
+  assert.strictEqual(sp.friendshipPush(pending, accepted).to, 'b');
+  assert.ok(sp.friendshipPush(pending, accepted).message.title.startsWith('Ann accepted'));
+  assert.strictEqual(sp.friendshipPush(pending, pending), null); // a profile refresh
+  assert.strictEqual(sp.friendshipPush(accepted, accepted), null);
+  assert.strictEqual(sp.friendshipPush(pending, undefined), null); // declined
+
+  const squad = (members, likes = {}) => ({ members, likes, memberNames: { c: 'Cy' } });
+  const joined = sp.squadPushes(squad(['a', 'b']), squad(['a', 'b', 'c']));
+  assert.deepStrictEqual(joined.map((p) => [p.to, p.actor, p.message.data.type]), [[['a', 'b'], 'c', 'squad-joined']]);
+  const matched = sp.squadPushes(squad(['a', 'b'], { v: ['a'], w: ['a'] }), squad(['a', 'b'], { v: ['a', 'b'], w: ['a', 'b'] }));
+  assert.deepStrictEqual(matched.map((p) => [p.actor, p.message.data.type]), [['b', 'squad-match']]); // one push for both
+  assert.deepStrictEqual(sp.squadPushes(squad(['a', 'b'], { v: ['a'] }), squad(['a'], { v: ['a'] })), []); // alone is no match
+  assert.deepStrictEqual(sp.squadPushes(squad(['a', 'b', 'c'], { v: ['a', 'b'] }), squad(['a', 'b'], { v: ['a', 'b'] })), []); // c left
+  assert.deepStrictEqual(sp.squadPushes(squad(['a', 'b'], { v: ['a', 'b'] }), squad(['a', 'b'], { v: ['a', 'b'] })), []); // a location tick
+
+  assert.deepStrictEqual([undefined, 0, 1, 4, 5, 12, 5000].map(sp.milestoneOf), [0, 0, 1, 1, 5, 10, 1000]);
+  assert.deepStrictEqual(sp.tokensFor([
+    { expoPushToken: 't1' }, { expoPushToken: 't1' }, { expoPushToken: null }, undefined,
+    { expoPushToken: 't2', notify: { squad: false } }, { expoPushToken: 't3', notify: { photos: false } }, { expoPushToken: 't4', blockedUids: ['x'] },
+  ], 'photos', 'x'), ['t1', 't2']);
+
+  // The triggers themselves, on an in-memory database.
+  const data = {
+    'users/a': { expoPushToken: 'A' }, 'users/b': { expoPushToken: 'B' }, 'users/c': { expoPushToken: 'C', notify: { photos: false } },
+    'memories/m1': { ownerId: 'a', ownerName: 'Ann', nightKey: 'n', visibility: 'friends', venueName: 'Secret Bar' },
+    'friendships/a_b': { users: ['a', 'b'], status: 'accepted' }, 'friendships/a_c': { users: ['a', 'c'], status: 'accepted' },
+    'friendships/a_d': { users: ['a', 'd'], status: 'pending' },
+  };
+  const ref = (p) => ({ path: p, get: async () => ({ id: p.split('/')[1], data: () => data[p] }) });
+  const where = (name, tests) => ({
+    where: (k, op, v) => where(name, [...tests, (d) => (op === '==' ? d[k] === v : d[k].includes(v))]),
+    get: async () => ({ docs: Object.entries(data).filter(([p, d]) => p.startsWith(`${name}/`) && tests.every((t) => t(d))).map(([p, d]) => ({ id: p.split('/')[1], data: () => d })) }),
+  });
+  admin.firestore = () => ({
+    doc: ref, collection: (name) => where(name, []), getAll: (...refs) => Promise.all(refs.map((r) => r.get())),
+    runTransaction: (fn) => fn({ get: (r) => r.get(), update: (r, v) => Object.assign(data[r.path], v) }),
+  });
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => (sent.push(...JSON.parse(init.body)), { ok: true, status: 200, json: async () => ({ data: [] }) });
+  try {
+    const post = (id) => triggers.pushMemory({ params: { id }, data: { data: () => data[`memories/${id}`] } });
+    await post('m1');
+    assert.deepStrictEqual(sent.map((m) => m.to), ['B']); // c opted out, d hasn't accepted, a posted it
+    assert.ok(!JSON.stringify(sent).includes('Secret Bar'));
+    data['memories/m2'] = { ...data['memories/m1'] };
+    await post('m2'); // second photo of the night
+    data['memories/m3'] = { ...data['memories/m1'], nightKey: 'n2', visibility: 'private' };
+    await post('m3');
+    assert.strictEqual(sent.length, 1);
+
+    const like = () => triggers.pushLike({ params: { memoryId: 'm1', uid: 'b' } });
+    data['memories/m1'].likeCount = 1;
+    await like();
+    await like(); // liked again after an unlike
+    assert.deepStrictEqual(sent.slice(1).map((m) => [m.to, m.data.memoryId]), [['A', 'm1']]);
+    data['memories/m1'].likeCount = 5;
+    await like();
+    assert.strictEqual(sent.length, 3);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+checkSocialPushes().then(
+  () => console.log('check-functions: all assertions passed'),
+  (error) => {
+    console.error(error);
+    process.exit(1);
+  }
+);

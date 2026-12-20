@@ -28,6 +28,7 @@ import { useIsFocused } from '@react-navigation/native';
 import { removeSampleVenues, seedSampleVenues } from '../../dev/sampleVenues';
 import { useConsumerSubscription } from '../../hooks/useConsumerSubscription';
 import RedeemCodeModal from '../../components/RedeemCodeModal';
+import NotificationSettings from '../../components/NotificationSettings';
 import WrappedProfileSection from '../../components/WrappedProfileSection';
 import ProUpsellModal from '../../components/ProUpsellModal';
 import { tasteStore, useTaste } from '../../services/tasteStore';
@@ -314,6 +315,7 @@ export default function ProfileScreen({ navigation }: Props) {
       </View>
 
       <WrappedProfileSection styles={styles} />
+      <NotificationSettings styles={styles} />
 
       {/* Subscription — top of the list so it's the first thing a free user
           sees. Pro users get a manage path instead (required by Play). */}

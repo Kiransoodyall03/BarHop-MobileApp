@@ -76,8 +76,9 @@ export default function WrappedLocationSheet({ visible, onDone }: WrappedLocatio
             monthly and yearly Wrapped, and unlocking photo posts at the venue you're at.
           </Text>
           <Text style={styles.body}>
-            We never store where you are, only which listed venue you visited and when. LGBTQ+ and
-            adult venues are never recorded automatically. You can turn this off any time in Profile.
+            Automatic nights never store where you are, only which listed venue you visited and when.
+            LGBTQ+ and adult venues are never recorded automatically. You can turn this off any time
+            in Profile. (Separately, while the map is open your squad sees where you are.)
           </Text>
           <Pressable
             style={({ pressed }) => [styles.primary, pressed && styles.dim]}

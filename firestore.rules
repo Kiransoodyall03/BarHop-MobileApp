@@ -209,7 +209,9 @@ service cloud.firestore {
         && tierUnchanged('consumerTierSource')
         && tierUnchanged('subscriptionTier')
         && tierUnchanged('proGrantExpiresAt')
-        && tierUnchanged('proGrantCode');
+        && tierUnchanged('proGrantCode')
+        // Written only by the Paystack webhook: renewals find their owner by it.
+        && tierUnchanged('paystackCustomerCode');
 
       // Subcollection rules do NOT inherit from the parent match.
       match /swipedVenues/{venueId} {

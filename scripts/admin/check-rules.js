@@ -328,6 +328,9 @@ async function main() {
 
     await expect('owner saves recapHidden and notify', true, () =>
       setDoc(doc(host.db, 'users', host.uid), { recapHidden: { venues: arrayUnion('fsq123') }, notify: { monthly: false } }, { merge: true }));
+    // Paystack renewals find their owner by this code, so a client must never set it.
+    await expect('owner sets paystackCustomerCode', false, () =>
+      setDoc(doc(host.db, 'users', host.uid), { paystackCustomerCode: 'CUS_someone_else' }, { merge: true }));
   }
 
   // ── Memory Map + Wrapped, slice B checks (memories, likes, links, reports, friendships) ──

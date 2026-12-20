@@ -42,6 +42,7 @@
           "locationWhenInUsePermission": "BarHop uses your location to show you bars and clubs nearby.",
           "locationAlwaysAndWhenInUsePermission": "BarHop uses your location, including when the app is closed, to record the nights you spend at bars for your Wrapped recap and to unlock photo posts at the venue you are at.",
           "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": false,
           "isIosBackgroundLocationEnabled": true
         }
       ],
@@ -55,7 +56,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "BarHop uses your photos to set your profile picture."
+          "photosPermission": "BarHop uses your photos to set your profile picture.",
+          "microphonePermission": false
         }
       ],
       "expo-notifications",

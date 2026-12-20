@@ -21,7 +21,7 @@ import Avatar from '../../components/Avatar';
 import { useAuth } from '../../context/AuthContext';
 import { useSquad } from '../../context/SquadContext';
 import { usePreferences } from '../../context/PreferencesContext';
-import { signOutUser } from '../../services/authService';
+import { deleteMyAccount, signOutUser } from '../../services/authService';
 import { captureLocation } from '../../services/profileService';
 import { useLiveLocationTracking } from '../../hooks/useLiveLocationTracking';
 import { useIsFocused } from '@react-navigation/native';
@@ -74,6 +74,7 @@ export default function ProfileScreen({ navigation }: Props) {
   // root typing rather than this screen's ProfileStack `navigation` prop.
   const rootNavigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [seeding, setSeeding] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const tasteDoc = useTaste().doc;
   // Kept apart from visibility so the message doesn't blank while the modal fades out.
   const [tasteUpsell, setTasteUpsell] = useState({ visible: false, message: '' });
@@ -139,6 +140,27 @@ export default function ProfileScreen({ navigation }: Props) {
       { text: 'Cancel', style: 'cancel' },
       { text: 'Log Out', style: 'destructive', onPress: () => signOutUser() },
     ]);
+  }
+
+  function handleDeleteAccount() {
+    Alert.alert(
+      'Delete your account?',
+      'This permanently deletes your profile, photos, visits, Wrapped recaps, friends and swipes. It cannot be undone.\n\nIf you pay for Pro, cancel it in Google Play first: deleting your account does not stop the subscription.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            setDeleting(true);
+            deleteMyAccount().catch((e: Error) => {
+              setDeleting(false);
+              Alert.alert('Account not deleted', e.message);
+            });
+          },
+        },
+      ]
+    );
   }
 
   function showTasteUpsell(message: string) {
@@ -518,6 +540,17 @@ export default function ProfileScreen({ navigation }: Props) {
           <View style={styles.rowBody}>
             <Text style={[styles.rowTitle, { color: colors.nope }]}>Log Out</Text>
           </View>
+        </Pressable>
+
+        <View style={styles.divider} />
+
+        <Pressable style={styles.row} onPress={handleDeleteAccount} disabled={deleting} accessibilityRole="button">
+          <Ionicons name="person-remove-outline" size={22} color={colors.nope} />
+          <View style={styles.rowBody}>
+            <Text style={[styles.rowTitle, { color: colors.nope }]}>Delete account</Text>
+            <Text style={styles.rowSubtitle}>Permanently deletes your account and data</Text>
+          </View>
+          {deleting && <ActivityIndicator size="small" color={colors.nope} />}
         </Pressable>
       </View>
 

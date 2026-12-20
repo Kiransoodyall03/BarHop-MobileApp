@@ -7,7 +7,8 @@ import {
   type User,
 } from 'firebase/auth';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { auth, db } from '../firebase/config';
+import { httpsCallable } from 'firebase/functions';
+import { auth, db, functions } from '../firebase/config';
 import { tasteStore } from './tasteStore';
 import { clearVisitDataOnDevice, flushVisitQueue } from './visitService';
 import { cancelScheduledReminders } from './pushService';
@@ -49,6 +50,23 @@ export async function signOutUser(): Promise<void> {
     ]);
   }
   return signOut(auth);
+}
+
+/**
+ * Profile > Delete account. The server deletes the data and the login; this
+ * phone then forgets the account. Throws with a user-facing message.
+ */
+export async function deleteMyAccount(): Promise<void> {
+  try {
+    await httpsCallable(functions, 'deleteMyAccount', { timeout: 120_000 })();
+  } catch (error) {
+    const { code, message } = error as { code?: string; message?: string };
+    throw new Error(code === 'functions/failed-precondition' && message
+      ? message
+      : "Couldn't delete your account. Check your connection and try again.");
+  }
+  await Promise.all([clearVisitDataOnDevice(), cancelScheduledReminders()]);
+  await signOut(auth);
 }
 
 /**

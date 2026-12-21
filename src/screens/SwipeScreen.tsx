@@ -50,6 +50,7 @@ import {
 import { tasteStore } from '../services/tasteStore';
 import { useDeckConfig } from '../services/deckConfigService';
 import { VIBE_MODES } from '../deck/vocab';
+import { isSensitiveVenue } from '../deck/features';
 import type { SessionDebug, VibeMode } from '../deck/types';
 import {
   countActiveFilters,
@@ -261,11 +262,13 @@ export default function SwipeScreen() {
         // Solo right-swipes feed friend matching, but ONLY under the explicit
         // opt-in. Squad swipes never do (see the branch above): a group
         // consensus pick isn't a reliable signal of personal taste.
+        // LGBTQ+ and adult venues are never shared, whatever the opt-in says.
+        const shareable = !isSensitiveVenue(venue);
         recordSwipe(
           user.uid,
           venue.id,
           direction,
-          profile?.socialDiscoveryEnabled === true,
+          shareable && profile?.socialDiscoveryEnabled === true,
           outcome?.write ?? undefined
         ).catch(onWriteError);
 
@@ -273,7 +276,7 @@ export default function SwipeScreen() {
         // round-trip, since their likes are already in memory here. Announced
         // at most once per venue per session; a re-like after a rewind must
         // not re-notify friends who were already told.
-        if (direction === 'right' && !announcedLikesRef.current.has(venue.id)) {
+        if (shareable && direction === 'right' && !announcedLikesRef.current.has(venue.id)) {
           announcedLikesRef.current.add(venue.id);
           const matchedFriends = announceLike(venue.id, venue.name);
           if (matchedFriends.length > 0) {

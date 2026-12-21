@@ -11,6 +11,8 @@ export function subscribeToProfile(
   return onSnapshot(
     doc(db, 'users', uid),
     (snapshot) => {
+      // Offline cold start: "not in the cache" isn't "no profile", and must not reopen onboarding.
+      if (!snapshot.exists() && snapshot.metadata.fromCache) return;
       callback(snapshot.exists() ? (snapshot.data() as ConsumerProfile) : null);
     },
     (error) => {

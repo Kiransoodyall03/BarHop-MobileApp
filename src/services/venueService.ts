@@ -46,6 +46,8 @@ export function fetchPublishedVenues(): Promise<VenueWithId[]> {
 async function readPublishedVenues(): Promise<VenueWithId[]> {
   const q = query(collection(db, 'venues'), where('published', '==', true));
   const snapshot = await getDocs(q);
+  // Offline, getDocs answers from an empty cache instead of failing.
+  if (snapshot.empty && snapshot.metadata.fromCache) throw new Error('offline: no venues loaded');
   return snapshot.docs
     .map((d) => ({ id: d.id, ...(d.data() as Venue) }))
     .filter((v) => !(v.placeId ?? '').startsWith(SAMPLE_VENUE_PREFIX))

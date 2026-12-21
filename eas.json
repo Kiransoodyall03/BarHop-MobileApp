@@ -27,7 +27,7 @@
       "autoIncrement": true,
       "environment": "production",
       "env": {
-        "SENTRY_DISABLE_AUTO_UPLOAD": "true"
+        "SENTRY_ALLOW_FAILURE": "true"
       }
     }
   },

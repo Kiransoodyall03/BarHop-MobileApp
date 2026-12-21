@@ -107,7 +107,7 @@ export default function ProfileScreen({ navigation }: Props) {
   useLiveLocationTracking({
     uid: user?.uid ?? null,
     squadId: isInSquad ? squadId : null,
-    enabled: isFocused && locationGranted,
+    enabled: isFocused && locationGranted && !deleting,
   });
 
   async function handleLocationPress() {

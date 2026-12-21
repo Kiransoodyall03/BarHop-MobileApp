@@ -72,6 +72,16 @@ function activeSquadsQuery(userId: string) {
   );
 }
 
+/** Sign-out: this phone must stop getting the old account's squad chat pushes. */
+export async function clearSquadPushTokens(userId: string): Promise<void> {
+  const { docs } = await getDocs(activeSquadsQuery(userId));
+  await Promise.all(
+    docs
+      .filter((d) => (d.data() as Squad).memberPushTokens?.[userId])
+      .map((d) => updateDoc(d.ref, { [`memberPushTokens.${userId}`]: deleteField() }))
+  );
+}
+
 /** How many active squads the user currently belongs to (any role). */
 export async function countActiveSquads(userId: string): Promise<number> {
   const snapshot = await getDocs(activeSquadsQuery(userId));

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import OnboardingScaffold from './OnboardingScaffold';
 import TextField from '../../components/form/TextField';
@@ -8,6 +8,7 @@ import { useOnboarding } from './OnboardingContext';
 import { useAuth } from '../../context/AuthContext';
 import { ageFromDob } from '../../services/profileService';
 import { hasBlockedWords } from '../../utils/blockedWords';
+import { signOutUser } from '../../services/authService';
 import { useThemedStyles } from '../../theme/ThemeContext';
 import { withAlpha, type ThemeColors } from '../../theme/colors';
 import type { OnboardingStackParamList } from '../../navigation/OnboardingNavigator';
@@ -84,12 +85,18 @@ export default function AboutYouScreen({ navigation }: Props) {
           </Text>
         </View>
       )}
+
+      <Pressable onPress={() => signOutUser()} hitSlop={8} style={styles.signOut} accessibilityRole="button">
+        <Text style={styles.signOutText}>Log out</Text>
+      </Pressable>
     </OnboardingScaffold>
   );
 }
 
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
+    signOut: { marginTop: 24, alignItems: 'center' },
+    signOutText: { color: colors.primaryText, fontSize: 15, fontWeight: '700' },
     underageBox: {
       backgroundColor: withAlpha(colors.danger, 0.1),
       borderColor: colors.danger,

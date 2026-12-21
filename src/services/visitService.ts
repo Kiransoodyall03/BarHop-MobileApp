@@ -437,8 +437,15 @@ export async function rescheduleMorningAfter(): Promise<void> {
  * The queue stays: its entries carry their ownerId, a flush only sends the
  * signed-in user's, and a visit that never reached the server isn't lost.
  */
-export async function clearVisitDataOnDevice(): Promise<void> {
+export async function clearVisitDataOnDevice(deletedUid?: string): Promise<void> {
   const TaskManager = await import('expo-task-manager');
   await TaskManager.unregisterAllTasksAsync().catch(() => undefined);
-  await locked(() => AsyncStorage.multiRemove([...VISIT_STORAGE_KEYS.filter((k) => k !== QUEUE_KEY), MORNING_AFTER_OFF_KEY]));
+  await locked(async () => {
+    await AsyncStorage.multiRemove([...VISIT_STORAGE_KEYS.filter((k) => k !== QUEUE_KEY), MORNING_AFTER_OFF_KEY]);
+    // A deleted account's unsent visits can never be sent; other accounts' stay queued.
+    if (deletedUid) {
+      const queue = await readJson<QueuedVisit[]>(QUEUE_KEY, []);
+      await writeJson(QUEUE_KEY, queue.filter((v) => v.ownerId !== deletedUid));
+    }
+  });
 }

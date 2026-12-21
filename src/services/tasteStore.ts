@@ -256,6 +256,15 @@ export const tasteStore = {
     }
     void load(uid, myEpoch);
   },
+  /** Account deleted: drops the pending writes, the memory copy and the phone copy. */
+  async forget(): Promise<void> {
+    const { uid } = state;
+    if (!uid) return;
+    if (localTimer) clearTimeout(localTimer);
+    localTimer = null;
+    tasteStore.start(null);
+    await AsyncStorage.removeItem(LOCAL_KEY(uid));
+  },
   get,
   subscribe,
   /**

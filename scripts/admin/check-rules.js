@@ -209,6 +209,9 @@ async function main() {
   await expect('member writes own memberPushTokens key', true, () =>
     updateDoc(doc(joiner.db, 'squads', squadRef.id), { [`memberPushTokens.${joiner.uid}`]: 'ExponentPushToken[t]' })
   );
+  await expect('member removes own memberPushTokens key (sign-out)', true, () =>
+    updateDoc(doc(joiner.db, 'squads', squadRef.id), { [`memberPushTokens.${joiner.uid}`]: deleteField() })
+  );
   await expect("member writes another member's memberPushTokens key", false, () =>
     updateDoc(doc(joiner.db, 'squads', squadRef.id), { [`memberPushTokens.${host.uid}`]: 'ExponentPushToken[t]' })
   );

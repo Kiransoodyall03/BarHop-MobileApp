@@ -1,5 +1,5 @@
-import React from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import {
   DarkTheme,
   DefaultTheme,
@@ -71,9 +71,7 @@ export default function AppNavigator() {
   // prevents flashing onboarding at users who already completed it.
   if (initializing || (user && profileLoading)) {
     return (
-      <View style={styles.splash}>
-        <ActivityIndicator size="large" color={colors.primaryText} />
-      </View>
+      <Splash />
     );
   }
 
@@ -136,8 +134,26 @@ export default function AppNavigator() {
   );
 }
 
+// The profile only loads online, so a long wait says why instead of spinning forever.
+function Splash() {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 8000);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <View style={styles.splash}>
+      <ActivityIndicator size="large" color={colors.primaryText} />
+      {slow ? <Text style={styles.slow}>Still connecting. Check your internet connection.</Text> : null}
+    </View>
+  );
+}
+
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
+    slow: { color: colors.textMuted, fontSize: 15, textAlign: 'center', marginTop: 20, paddingHorizontal: 32 },
     splash: {
       flex: 1,
       backgroundColor: colors.background,

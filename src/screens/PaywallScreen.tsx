@@ -28,6 +28,7 @@ import { TIER_LIMITS, useConsumerSubscription } from '../hooks/useConsumerSubscr
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import type { ThemeColors } from '../theme/colors';
 import { PRIVACY_URL } from '../utils/links';
+import { LIVE } from '../utils/liveFeatures';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Paywall'>;
 
@@ -52,7 +53,7 @@ const PRO_FEATURES: string[] = [
   `${pro.maxItineraryStops} itinerary stops (up from ${free.maxItineraryStops})`,
   'Rewind accidental swipes',
   'GIFs, sticker packs & custom chat bubbles',
-  'Wrapped deep stats and card themes',
+  LIVE.wrapped ? 'Wrapped deep stats and card themes' : 'Extra colours for your recap cards',
 ];
 
 const FREE_FEATURES: string[] = [

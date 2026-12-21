@@ -244,13 +244,13 @@ export function FriendsProvider({ children }: PropsWithChildren) {
     }
   }, [accepted, user]);
 
-  // Tear every listener down on unmount / sign-out.
+  // Tear every listener down on unmount / sign-out. `user` is the dep, so signing back in starts fresh ones.
   useEffect(
     () => () => {
       for (const unsubscribe of Object.values(likeSubsRef.current)) unsubscribe();
       likeSubsRef.current = {};
     },
-    []
+    [user]
   );
 
   const matchesByVenue = useMemo(() => {

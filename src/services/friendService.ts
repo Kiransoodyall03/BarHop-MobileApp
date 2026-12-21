@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   query,
   runTransaction,
@@ -254,6 +255,16 @@ export async function propagateSnapshotToFriendships(
         console.warn('[friendService] snapshot propagation failed:', error);
       })
     )
+  );
+}
+
+/** Sign-out: this phone must stop getting the old account's match pushes. */
+export async function clearFriendshipPushTokens(uid: string): Promise<void> {
+  const { docs } = await getDocs(query(collection(db, 'friendships'), where('users', 'array-contains', uid)));
+  await Promise.all(
+    docs
+      .filter((d) => (d.data() as Friendship).profiles?.[uid]?.expoPushToken)
+      .map((d) => updateDoc(d.ref, { [`profiles.${uid}.expoPushToken`]: null, updatedAt: serverTimestamp() }))
   );
 }
 

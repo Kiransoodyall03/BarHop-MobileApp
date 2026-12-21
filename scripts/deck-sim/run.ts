@@ -4,6 +4,8 @@
 
 import { runControllerSessions } from './controller';
 import { buildWorld, poolFor, ROSEBANK } from './fixtures';
+import { ADULT_CATEGORY } from '../../src/deck/vocab';
+import { isSensitiveVenue } from '../../src/deck/features';
 import { beginSection, check, FRIDAY_2130, guard, results, type Failure } from './harness';
 import { runRecordTables } from './records-cases';
 import { SCENARIOS } from './scenarios';
@@ -32,6 +34,15 @@ section('fixtures', () => {
   check('fixtures: 10 LGBTQ+ Creator venues', world.creators.filter((v) => v.lgbtqFriendly === true).length === 10);
   check('fixtures: 10 Creator venues without coordinates', world.creators.filter((v) => v.latitude === undefined).length === 10);
   check('fixtures: 25 Cape Town venues', world.capeTown.length === 25);
+});
+
+// Likes on these venues must never reach the document friends can read.
+section('sensitive venues', () => {
+  const plain = world.creators.find((v) => v.lgbtqFriendly !== true)!;
+  check('LGBTQ+ venues are sensitive', world.creators.filter((v) => v.lgbtqFriendly).every(isSensitiveVenue));
+  check('adult venues are sensitive', isSensitiveVenue({ ...plain, categories: [ADULT_CATEGORY] }));
+  check('an ordinary venue is not', !isSensitiveVenue({ ...plain, categories: ['Pub'] }));
+  check('an unreadable venue counts as sensitive', isSensitiveVenue(null as never));
 });
 
 const env = { world, pool: poolFor(world, [ROSEBANK]) };

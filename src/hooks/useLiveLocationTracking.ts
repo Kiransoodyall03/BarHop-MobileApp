@@ -41,36 +41,47 @@ export function useLiveLocationTracking({
 
     let subscription: Location.LocationSubscription | null = null;
     let cancelled = false;
+    let starting = false;
 
     async function start() {
-      if (AppState.currentState !== 'active') return;
-      subscription = await Location.watchPositionAsync(
-        {
-          accuracy: Location.Accuracy.Balanced,
-          timeInterval: WATCH_TIME_INTERVAL_MS,
-          distanceInterval: WATCH_DISTANCE_M,
-        },
-        (position) => {
-          if (cancelled) return;
-          const now = Date.now();
-          if (now - lastWriteAtRef.current < MIN_WRITE_INTERVAL_MS) return;
-          lastWriteAtRef.current = now;
+      if (starting || subscription || AppState.currentState !== 'active') return;
+      starting = true;
+      try {
+        const started = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.Balanced,
+            timeInterval: WATCH_TIME_INTERVAL_MS,
+            distanceInterval: WATCH_DISTANCE_M,
+          },
+          (position) => {
+            if (cancelled) return;
+            const now = Date.now();
+            if (now - lastWriteAtRef.current < MIN_WRITE_INTERVAL_MS) return;
+            lastWriteAtRef.current = now;
 
-          const location = {
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-            updatedAt: new Date(),
-          };
-          updateProfile(uid!, { location }).catch((error) => {
-            console.warn('[useLiveLocationTracking] profile write failed:', error);
-          });
-          if (squadId) {
-            updateSquadMemberLocation(squadId, uid!, location).catch((error) => {
-              console.warn('[useLiveLocationTracking] squad write failed:', error);
+            const location = {
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude,
+              updatedAt: new Date(),
+            };
+            updateProfile(uid!, { location }).catch((error) => {
+              console.warn('[useLiveLocationTracking] profile write failed:', error);
             });
+            if (squadId) {
+              updateSquadMemberLocation(squadId, uid!, location).catch((error) => {
+                console.warn('[useLiveLocationTracking] squad write failed:', error);
+              });
+            }
           }
-        }
-      );
+        );
+        // The screen closed or the app went to the background while the watch was starting.
+        if (cancelled || AppState.currentState !== 'active') started.remove();
+        else subscription = started;
+      } catch (error) {
+        console.warn('[useLiveLocationTracking] could not start:', error);
+      } finally {
+        starting = false;
+      }
     }
 
     start();

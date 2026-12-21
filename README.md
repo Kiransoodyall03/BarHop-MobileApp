@@ -175,7 +175,7 @@ Free-tier monetization lives in [src/ads/](./src/ads/):
 | Environment | Behavior |
 | --- | --- |
 | **Expo Go** | Ads SDK can't load → no ad cards injected; rewarded flow is **simulated** so the modal UX is still testable |
-| **Dev build** (`npx expo run:android`) | Google **test** ads (test App IDs in app.json, `TestIds.*` fallbacks for unit IDs) |
+| **Dev and preview builds** | Always Google **test** ads (`TestIds.*`; `EXPO_PUBLIC_TEST_ADS` in eas.json covers preview) |
 | **Release** | Set real unit IDs in `.env` (`EXPO_PUBLIC_ADMOB_*`), replace the test App IDs in app.json, publish `app-ads.txt` on your domain |
 
 The native module is only ever touched through the guarded loader

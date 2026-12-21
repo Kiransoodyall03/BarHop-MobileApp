@@ -47,6 +47,7 @@ import { inkScrim, type ThemeColors } from '../theme/colors';
 import { friendUidOf, type Itinerary, type ItineraryStop, type VenueWithId } from '../types';
 import { toDate } from '../utils/timestamps';
 import type { VisitVenue } from '../utils/visits';
+import { LIVE } from '../utils/liveFeatures';
 
 // Fallback map center: Johannesburg CBD (launch market).
 const DEFAULT_REGION = {
@@ -392,7 +393,9 @@ export default function ItineraryScreen() {
             styles={styles}
             colors={colors}
           />
-          <MapButton icon="trophy-outline" label="Leaderboard" onPress={() => navigation.navigate('Leaderboard')} styles={styles} colors={colors} />
+          {LIVE.leaderboard ? (
+            <MapButton icon="trophy-outline" label="Leaderboard" onPress={() => navigation.navigate('Leaderboard')} styles={styles} colors={colors} />
+          ) : null}
           <MapButton icon="qr-code-outline" label="Link my night" onPress={() => navigation.navigate('NightLink')} styles={styles} colors={colors} />
         </View>
         <MemoryFab

@@ -117,3 +117,12 @@ export function featuresOf(venue: VenueWithId): VenueFeatures {
       (image ? 0.4 : 0) + (hasCopy ? 0.2 : 0) + (hours ? 0.2 : 0) + (hasLinks ? 0.2 : 0),
   };
 }
+
+/** LGBTQ+ or adult venue: a like there is never shared with friends. A venue that can't be read counts as one. */
+export function isSensitiveVenue(venue: VenueWithId): boolean {
+  try {
+    return featuresOf(venue).sensitive;
+  } catch {
+    return true;
+  }
+}

@@ -1,5 +1,6 @@
 import {
   createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithCredential,
   GoogleAuthProvider,
@@ -13,6 +14,9 @@ import { tasteStore } from './tasteStore';
 import { clearVisitDataOnDevice, flushVisitQueue } from './visitService';
 import { cancelScheduledReminders } from './pushService';
 import { updateProfile } from './profileService';
+import { clearFriendshipPushTokens } from './friendService';
+import { clearSquadPushTokens } from './squadService';
+import { googleSignin } from './googleSignin';
 
 export async function registerWithEmail(email: string, password: string): Promise<User> {
   const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
@@ -33,6 +37,30 @@ export async function signInWithGoogleIdToken(idToken: string): Promise<User> {
   return cred.user;
 }
 
+/** Emails a reset link. An unknown address resolves too, so this never reveals who has an account. */
+export async function sendPasswordReset(email: string): Promise<void> {
+  try {
+    await sendPasswordResetEmail(auth, email.trim());
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'auth/user-not-found') throw error;
+  }
+}
+
+/** Forgets the chosen Google account, so the next sign-in shows the account picker. */
+async function forgetGoogleAccount(): Promise<void> {
+  await googleSignin?.GoogleSignin.signOut().catch(() => undefined);
+}
+
+/** Removes this phone's push token everywhere it was copied. Never rejects. */
+async function dropPushToken(uid: string): Promise<void> {
+  // The profile goes first: FriendsContext copies the profile's token back onto friendships.
+  await updateProfile(uid, { expoPushToken: null }).catch(() => undefined);
+  await Promise.all([
+    clearFriendshipPushTokens(uid).catch(() => undefined),
+    clearSquadPushTokens(uid).catch(() => undefined),
+  ]);
+}
+
 export async function signOutUser(): Promise<void> {
   // Pending taste changes go up while the user can still write them (at most 2 s).
   await Promise.race([tasteStore.flush(), new Promise<void>((r) => setTimeout(r, 2000))]);
@@ -44,11 +72,10 @@ export async function signOutUser(): Promise<void> {
   await Promise.all([clearVisitDataOnDevice(), cancelScheduledReminders()]);
   // A Firestore write only settles once the server confirms it, so offline it would hang Log Out.
   if (uid) {
-    await Promise.race([
-      updateProfile(uid, { expoPushToken: null }).catch(() => undefined),
-      new Promise<void>((r) => setTimeout(r, 2000)),
-    ]);
+    // shortcut: on a slow or dead connection the copies stay until the next sign-out; a server trigger on the profile would clear them for sure.
+    await Promise.race([dropPushToken(uid), new Promise<void>((r) => setTimeout(r, 4000))]);
   }
+  await forgetGoogleAccount();
   return signOut(auth);
 }
 
@@ -57,6 +84,7 @@ export async function signOutUser(): Promise<void> {
  * phone then forgets the account. Throws with a user-facing message.
  */
 export async function deleteMyAccount(): Promise<void> {
+  const uid = auth.currentUser?.uid;
   try {
     await httpsCallable(functions, 'deleteMyAccount', { timeout: 120_000 })();
   } catch (error) {
@@ -65,7 +93,11 @@ export async function deleteMyAccount(): Promise<void> {
       ? message
       : "Couldn't delete your account. Check your connection and try again.");
   }
-  await Promise.all([clearVisitDataOnDevice(), cancelScheduledReminders()]);
+  // The account is gone, so a failure here must not read as "not deleted" or stop the sign-out.
+  await Promise.all(
+    [clearVisitDataOnDevice(uid), cancelScheduledReminders(), tasteStore.forget(), forgetGoogleAccount()]
+      .map((p) => p.catch((e) => console.warn('[authService] device cleanup failed:', e)))
+  );
   await signOut(auth);
 }
 

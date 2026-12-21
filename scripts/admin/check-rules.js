@@ -459,6 +459,8 @@ async function main() {
     await expect('report the same photo again', false, () => report(stranger, `pub_${stranger.uid}`));
     await expect("a report under someone else's uid", false, () => report(stranger, `pub_${friend.uid}`));
     await expect('a report whose memoryId does not match its id', false, () => report(friend, `pub_${friend.uid}`, { memoryId: 'fri' }));
+    const chatId = 'chat~squad1~msg1';
+    await expect('report a chat message', true, () => report(stranger, `${chatId}_${stranger.uid}`, { memoryId: chatId, reason: 'x'.repeat(200) }));
     await expect('read a report', false, () => getDoc(doc(stranger.db, 'reports', `pub_${stranger.uid}`)));
     await seed('memories/pub', { hidden: { booleanValue: true } }, '?updateMask.fieldPaths=hidden');
     await expect('stranger gets a hidden public photo', false, () => getDoc(mem(stranger, 'pub')));

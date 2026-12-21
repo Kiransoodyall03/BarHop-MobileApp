@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type { NativeAd } from 'react-native-google-mobile-ads';
-import { adsModule, NATIVE_AD_UNIT_ID } from './adsModule';
+import { AD_REQUEST, adsModule, NATIVE_AD_UNIT_ID } from './adsModule';
 import { useThemedStyles } from '../theme/ThemeContext';
 import { inkScrim, type ThemeColors } from '../theme/colors';
 
@@ -37,7 +37,7 @@ export default function NativeAdCard() {
     let disposed = false;
     let loadedAd: NativeAd | null = null;
 
-    adsModule.NativeAd.createForAdRequest(NATIVE_AD_UNIT_ID)
+    adsModule.NativeAd.createForAdRequest(NATIVE_AD_UNIT_ID, AD_REQUEST)
       .then((nativeAd) => {
         if (disposed) {
           nativeAd.destroy();

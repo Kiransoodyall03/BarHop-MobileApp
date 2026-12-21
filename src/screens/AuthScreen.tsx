@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -13,40 +14,18 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import BarHopLogo from '../components/BarHopLogo';
+import TermsSheet from '../components/TermsSheet';
 import {
   authErrorMessage,
   loginWithEmail,
   registerWithEmail,
+  sendPasswordReset,
   signInWithGoogleIdToken,
 } from '../services/authService';
+import { GOOGLE_OFFERED, GOOGLE_WEB_CLIENT_ID, googleSignin } from '../services/googleSignin';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import type { ThemeColors } from '../theme/colors';
-
-// The WEB / server OAuth client ID — Firebase validates the returned Google
-// idToken against this, so it must be the "Web application" client, NOT the
-// Android one. Native sign-in identifies the app itself by package name +
-// SHA-1 registered on the Google Cloud OAuth Android client.
-const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
-
-// Configure once at load. Wrapped because the native module is absent in Expo
-// Go — there the Google button reports unavailable and email/password still
-// works. Dev-client and store builds have it.
-//
-// The library must be require()d, not imported: a static import resolves the
-// native module while this file loads and throws before any try/catch here can
-// run, which takes the whole app down in Expo Go.
-type GoogleSigninLibrary = typeof import('@react-native-google-signin/google-signin');
-
-let googleSignin: GoogleSigninLibrary | null = null;
-try {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  googleSignin = require('@react-native-google-signin/google-signin');
-  if (GOOGLE_WEB_CLIENT_ID) {
-    googleSignin?.GoogleSignin.configure({ webClientId: GOOGLE_WEB_CLIENT_ID });
-  }
-} catch {
-  googleSignin = null; // Expo Go — native module unavailable.
-}
+import { PRIVACY_URL } from '../utils/links';
 
 type Mode = 'login' | 'register';
 
@@ -59,7 +38,9 @@ export default function AuthScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
 
   const canSubmit = useMemo(
     () => email.trim().length > 0 && password.length >= 6 && !submitting,
@@ -69,6 +50,7 @@ export default function AuthScreen() {
   async function handleEmailSubmit() {
     if (!canSubmit) return;
     setError(null);
+    setInfo(null);
     setSubmitting(true);
     try {
       if (mode === 'register') {
@@ -84,8 +66,28 @@ export default function AuthScreen() {
     }
   }
 
+  async function handleForgotPassword() {
+    if (submitting) return;
+    setError(null);
+    setInfo(null);
+    if (!email.trim()) {
+      setError('Type your email above, then tap "Forgot password?" again.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await sendPasswordReset(email);
+      setInfo('If that email has a BarHop account, a reset link is on its way. Check your spam folder too.');
+    } catch (err) {
+      setError(authErrorMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function handleGooglePress() {
     setError(null);
+    setInfo(null);
     if (!GOOGLE_WEB_CLIENT_ID || !googleSignin) {
       setError('Google Sign-In isn’t available in this build. Use email & password for now.');
       return;
@@ -161,6 +163,7 @@ export default function AuthScreen() {
             />
 
             {error ? <Text style={styles.error}>{error}</Text> : null}
+            {info ? <Text style={styles.info} accessibilityLiveRegion="polite">{info}</Text> : null}
 
             <Pressable
               onPress={handleEmailSubmit}
@@ -186,36 +189,66 @@ export default function AuthScreen() {
               </LinearGradient>
             </Pressable>
 
-            <View style={styles.dividerRow}>
-              <View style={styles.dividerLine} />
-              <Text style={styles.dividerText}>or</Text>
-              <View style={styles.dividerLine} />
-            </View>
-
-            <Pressable
-              onPress={handleGooglePress}
-              disabled={submitting}
-              style={({ pressed }) => [
-                styles.googleButton,
-                themeMode === 'dark' && styles.googleButtonDark,
-                pressed && styles.pressedDim,
-              ]}
-            >
-              <Text style={styles.googleG}>G</Text>
-              <Text
-                style={[
-                  styles.googleButtonText,
-                  themeMode === 'dark' && styles.googleButtonTextDark,
-                ]}
+            {mode === 'login' ? (
+              <Pressable
+                onPress={handleForgotPassword}
+                disabled={submitting}
+                hitSlop={8}
+                style={styles.forgot}
+                accessibilityRole="button"
               >
-                Continue with Google
+                <Text style={styles.switchModeAccent}>Forgot password?</Text>
+              </Pressable>
+            ) : null}
+
+            {GOOGLE_OFFERED ? (
+              <>
+                <View style={styles.dividerRow}>
+                  <View style={styles.dividerLine} />
+                  <Text style={styles.dividerText}>or</Text>
+                  <View style={styles.dividerLine} />
+                </View>
+
+                <Pressable
+                  onPress={handleGooglePress}
+                  disabled={submitting}
+                  style={({ pressed }) => [
+                    styles.googleButton,
+                    themeMode === 'dark' && styles.googleButtonDark,
+                    pressed && styles.pressedDim,
+                  ]}
+                >
+                  <Text style={styles.googleG}>G</Text>
+                  <Text
+                    style={[
+                      styles.googleButtonText,
+                      themeMode === 'dark' && styles.googleButtonTextDark,
+                    ]}
+                  >
+                    Continue with Google
+                  </Text>
+                </Pressable>
+              </>
+            ) : null}
+
+            {/* Both stores require people to accept the rules before they can post. */}
+            <Text style={styles.terms}>
+              By continuing you confirm you're 18 or older and accept BarHop's{' '}
+              <Text style={styles.link} onPress={() => setTermsOpen(true)} accessibilityRole="link">
+                terms and community rules
               </Text>
-            </Pressable>
+              {' '}and{' '}
+              <Text style={styles.link} onPress={() => Linking.openURL(PRIVACY_URL)} accessibilityRole="link">
+                privacy policy
+              </Text>
+              .
+            </Text>
 
             <Pressable
               onPress={() => {
                 setMode(mode === 'login' ? 'register' : 'login');
                 setError(null);
+                setInfo(null);
               }}
               style={styles.switchMode}
             >
@@ -229,6 +262,7 @@ export default function AuthScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+      <TermsSheet visible={termsOpen} onClose={() => setTermsOpen(false)} />
     </LinearGradient>
   );
 }
@@ -273,6 +307,8 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 14,
       marginBottom: 12,
     },
+    info: { color: colors.text, fontSize: 14, lineHeight: 20, marginBottom: 12 },
+    forgot: { marginTop: 16, alignItems: 'center' },
     primaryButton: { borderRadius: 14, overflow: 'hidden', marginTop: 4 },
     primaryButtonDim: { opacity: 0.6 },
     primaryButtonInner: {
@@ -324,6 +360,8 @@ const createStyles = (colors: ThemeColors) =>
       fontWeight: '600',
     },
     googleButtonTextDark: { color: colors.text },
+    link: { color: colors.primaryText, fontWeight: '700' },
+    terms: { marginTop: 22, color: colors.textMuted, fontSize: 13, lineHeight: 19, textAlign: 'center' },
     switchMode: { marginTop: 26, alignItems: 'center' },
     switchModeText: { color: colors.textMuted, fontSize: 15 },
     switchModeAccent: { color: colors.primaryText, fontWeight: '700' },

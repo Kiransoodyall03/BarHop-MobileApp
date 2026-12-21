@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,6 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 import RedeemCodeModal from '../components/RedeemCodeModal';
+import TermsSheet from '../components/TermsSheet';
 import {
   getFreeTrialDays,
   getProPackages,
@@ -27,14 +29,12 @@ import {
 import { TIER_LIMITS, useConsumerSubscription } from '../hooks/useConsumerSubscription';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import type { ThemeColors } from '../theme/colors';
-import { PRIVACY_URL } from '../utils/links';
+import { PRIVACY_URL, STORE_NAME } from '../utils/links';
+import { LIVE } from '../utils/liveFeatures';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Paywall'>;
 
 type BillingPeriod = 'annual' | 'monthly';
-
-// Google Play requires these to be reachable from the purchase screen.
-const TERMS_URL = 'https://barhopcreator.netlify.app/terms';
 
 const free = TIER_LIMITS.free;
 const pro = TIER_LIMITS.pro;
@@ -52,7 +52,7 @@ const PRO_FEATURES: string[] = [
   `${pro.maxItineraryStops} itinerary stops (up from ${free.maxItineraryStops})`,
   'Rewind accidental swipes',
   'GIFs, sticker packs & custom chat bubbles',
-  'Wrapped deep stats and card themes',
+  LIVE.wrapped ? 'Wrapped deep stats and card themes' : 'Extra colours for your recap cards',
 ];
 
 const FREE_FEATURES: string[] = [
@@ -72,6 +72,7 @@ export default function PaywallScreen({ navigation }: Props) {
   const [period, setPeriod] = useState<BillingPeriod>('annual');
   const [busy, setBusy] = useState(false);
   const [redeemVisible, setRedeemVisible] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -90,12 +91,12 @@ export default function PaywallScreen({ navigation }: Props) {
   const selected = period === 'annual' ? annualPackage : monthlyPackage;
 
   // Trial length comes from the base plan's offer, never from copy — configure
-  // it in Play Console and the CTA follows; remove it there and the paywall
+  // it in the store's console and the CTA follows; remove it there and the paywall
   // stops advertising one instead of lying.
   const trialDays = selected ? getFreeTrialDays(selected) : null;
 
   // Savings are computed from the real prices rather than hardcoded, so they
-  // stay correct whatever you set in Play Console.
+  // stay correct whatever you set in the store's console.
   const savingsPercent =
     annualPackage && monthlyPackage
       ? Math.round(
@@ -200,8 +201,7 @@ export default function PaywallScreen({ navigation }: Props) {
             <ActivityIndicator color={colors.primaryText} style={styles.priceLoader} />
           ) : unavailable ? (
             <Text style={styles.unavailableText}>
-              Subscriptions aren’t available on this device yet. Please try again from the
-              Play Store version of the app.
+              Subscriptions aren’t available right now. Please try again later.
             </Text>
           ) : (
             <View style={styles.priceRow}>
@@ -254,7 +254,7 @@ export default function PaywallScreen({ navigation }: Props) {
             <Text style={styles.trialNote}>
               {trialDays ? `${trialDays} days free, then ` : ''}
               {selected?.product.priceString ?? '—'}
-              {period === 'annual' ? '/year' : '/month'}. Cancel anytime in Google Play.
+              {period === 'annual' ? '/year' : '/month'}. Renews automatically. Cancel anytime in {STORE_NAME}.
             </Text>
           ) : null}
         </View>
@@ -279,7 +279,8 @@ export default function PaywallScreen({ navigation }: Props) {
           </View>
         </View>
 
-        {!isPro && (
+        {/* Apple bans unlocking features with our own codes. */}
+        {!isPro && Platform.OS !== 'ios' && (
           <Pressable onPress={() => setRedeemVisible(true)} hitSlop={8}>
             <Text style={styles.redeemLink}>Have a code? Redeem it</Text>
           </Pressable>
@@ -290,7 +291,7 @@ export default function PaywallScreen({ navigation }: Props) {
         </Pressable>
 
         <View style={styles.legalRow}>
-          <Pressable onPress={() => Linking.openURL(TERMS_URL)}>
+          <Pressable onPress={() => setTermsOpen(true)}>
             <Text style={styles.legalLink}>Terms</Text>
           </Pressable>
           <Text style={styles.legalDot}>·</Text>
@@ -300,6 +301,7 @@ export default function PaywallScreen({ navigation }: Props) {
         </View>
       </ScrollView>
 
+      <TermsSheet visible={termsOpen} onClose={() => setTermsOpen(false)} />
       <RedeemCodeModal
         visible={redeemVisible}
         onClose={() => setRedeemVisible(false)}

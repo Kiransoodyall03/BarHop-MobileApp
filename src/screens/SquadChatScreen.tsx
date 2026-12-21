@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Alert,
   FlatList,
   Keyboard,
   KeyboardAvoidingView,
@@ -18,10 +19,12 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
 import { useAuth } from '../context/AuthContext';
+import { useFriends } from '../context/FriendsContext';
 import { useSquad } from '../context/SquadContext';
 import {
   listenToMessages,
   MAX_MESSAGE_LENGTH,
+  reportMessage,
   sendMessage,
   syncSquadPushToken,
   type MessageExtras,
@@ -37,6 +40,8 @@ import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { inkScrim, type ThemeColors } from '../theme/colors';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 import type { SquadMessage } from '../types';
+import { hasBlockedWords } from '../utils/blockedWords';
+import { describeFirebaseError } from '../utils/firebaseErrors';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'SquadChat'>;
 
@@ -47,6 +52,7 @@ export default function SquadChatScreen({ navigation, route }: Props) {
   const { squadId } = route.params;
   const { user, profile } = useAuth();
   const { mySquads } = useSquad();
+  const { block } = useFriends();
   const squad = mySquads.find((s) => s.id === squadId) ?? null;
   const { colors, mode } = useTheme();
   const { chatGifs, chatAllStickers, chatBubbles, upgradeCtaLabel } = useConsumerSubscription();
@@ -96,6 +102,10 @@ export default function SquadChatScreen({ navigation, route }: Props) {
 
   const handleSend = () => {
     if (!squad || !user || !draft.trim()) return;
+    if (hasBlockedWords(draft)) {
+      setError("That message breaks BarHop's community rules, so it wasn't sent.");
+      return;
+    }
     const text = draft;
     setDraft('');
     setError(null);
@@ -119,6 +129,43 @@ export default function SquadChatScreen({ navigation, route }: Props) {
       title: what === 'gifs' ? 'GIFs are Pro' : what === 'bubbles' ? 'Bubble styles are Pro' : 'That pack is Pro',
       message: 'BarHop Pro unlocks GIFs, every sticker pack and custom chat bubbles. Your squad sees them free.',
     });
+
+  const blocked = profile?.blockedUids ?? [];
+
+  const report = (message: SquadMessage) => {
+    if (!user) return;
+    reportMessage(squadId, message, user.uid).then(
+      () => Alert.alert('Thanks for telling us', 'We review reported messages. Block this person to stop seeing them now.'),
+      (e) =>
+        // One report per person per message, so the rules refuse a second.
+        (e as { code?: string }).code === 'permission-denied'
+          ? Alert.alert("We couldn't add this report", 'You may have already reported this message.')
+          : Alert.alert('Could not send the report', describeFirebaseError(e, 'Try again in a moment.'))
+    );
+  };
+
+  const confirmBlock = ({ senderId, senderName }: SquadMessage) =>
+    Alert.alert(
+      `Block ${senderName}?`,
+      "You won't see their messages or photos, and they can't send you friend requests. This also ends any friendship or night link. They stay in this squad, so leave it to stop their notifications too.",
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Block',
+          style: 'destructive',
+          onPress: () => {
+            block(senderId).catch((e) => Alert.alert('Could not block', describeFirebaseError(e, 'Try again in a moment.')));
+          },
+        },
+      ]
+    );
+
+  const openMessageMenu = (message: SquadMessage) =>
+    Alert.alert(message.senderName, undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Report message', onPress: () => report(message) },
+      { text: 'Block', style: 'destructive', onPress: () => confirmBlock(message) },
+    ]);
 
   const renderItem = ({ item }: { item: SquadMessage }) => {
     const mine = item.senderId === user?.uid;
@@ -165,7 +212,18 @@ export default function SquadChatScreen({ navigation, route }: Props) {
     }
     return (
       <View style={[styles.row, mine && styles.rowMine]}>
-        {!mine && <Text style={styles.sender}>{item.senderName}</Text>}
+        {!mine && (
+          <Pressable
+            onPress={() => openMessageMenu(item)}
+            hitSlop={10}
+            style={styles.senderRow}
+            accessibilityRole="button"
+            accessibilityLabel={`${item.senderName}, report or block`}
+          >
+            <Text style={styles.sender}>{item.senderName}</Text>
+            <Ionicons name="ellipsis-horizontal" size={14} color={colors.textMuted} />
+          </Pressable>
+        )}
         {body}
       </View>
     );
@@ -195,7 +253,7 @@ export default function SquadChatScreen({ navigation, route }: Props) {
       ) : (
         <FlatList
           inverted
-          data={messages}
+          data={messages.filter((m) => !blocked.includes(m.senderId))}
           keyExtractor={(m) => m.id}
           renderItem={renderItem}
           contentContainerStyle={styles.list}
@@ -302,7 +360,8 @@ function createStyles(colors: ThemeColors) {
     list: { padding: 16, gap: 8, flexGrow: 1 },
     row: { alignItems: 'flex-start', maxWidth: '80%' },
     rowMine: { alignSelf: 'flex-end', alignItems: 'flex-end' },
-    sender: { color: colors.textMuted, fontSize: 12, marginBottom: 2, marginLeft: 4 },
+    senderRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2, marginLeft: 4 },
+    sender: { color: colors.textMuted, fontSize: 12 },
     bubble: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 9 },
     bubbleMine: { backgroundColor: colors.primary },
     bubbleTheirs: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },

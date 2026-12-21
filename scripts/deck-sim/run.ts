@@ -8,6 +8,7 @@ import { beginSection, check, FRIDAY_2130, guard, results, type Failure } from '
 import { runRecordTables } from './records-cases';
 import { SCENARIOS } from './scenarios';
 import { runNotificationCases } from './notifications-cases';
+import { runBlockedWordCases } from './blocked-words-cases';
 import { runVisitCases } from './visits-cases';
 import { runWrappedPhotoCases } from './wrapped-photos-cases';
 
@@ -40,6 +41,7 @@ section('records case tables', runRecordTables);
 section('controller sessions', () => runControllerSessions(world));
 section('visits', runVisitCases);
 section('notifications', runNotificationCases);
+section('blocked words', runBlockedWordCases);
 section('wrapped photos', runWrappedPhotoCases);
 
 const { checks, failures, notes } = results();

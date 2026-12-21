@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -45,7 +46,8 @@ function openUrl(url: string) {
 const CLAIM_BASE_URL = process.env.EXPO_PUBLIC_CREATOR_CLAIM_URL;
 
 function claimUrl(placeId: string): string | null {
-  if (!CLAIM_BASE_URL) return null;
+  // Hidden on iPhone: that site sells venue plans, and Apple bans links to outside payment.
+  if (!CLAIM_BASE_URL || Platform.OS === 'ios') return null;
   return `${CLAIM_BASE_URL}${CLAIM_BASE_URL.includes('?') ? '&' : '?'}fsq=${encodeURIComponent(placeId)}`;
 }
 

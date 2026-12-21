@@ -17,6 +17,7 @@ import { refreshRecaps, useRecaps, type RecapId } from '../hooks/useRecaps';
 import WrappedLocationSheet, { WRAPPED_ASKED_KEY } from './WrappedLocationSheet';
 import { useTheme } from '../theme/ThemeContext';
 import { inkScrim } from '../theme/colors';
+import { LIVE } from '../utils/liveFeatures';
 
 export interface WrappedSectionStyles {
   section: StyleProp<ViewStyle>;
@@ -67,7 +68,7 @@ export default function WrappedProfileSection({ styles }: { styles: WrappedSecti
   const unseen = (id: RecapId) => !recaps.seen.includes(id);
   const today = nightKeyOf(Date.now());
   const [y, m, d] = today.split('-').map(Number);
-  const annualPending = m === 12 && d < 9 && y >= 2027;
+  const annualPending = LIVE.wrapped && m === 12 && d < 9 && y >= 2027;
 
   const rows: { id: RecapId; title: string; subtitle: string; params: RootStackParamList['Story'] }[] = [];
   if (recaps.lastNight) rows.push({ id: `night:${recaps.lastNight}`, title: 'Last night', subtitle: 'Your morning-after card', params: { kind: 'night', id: recaps.lastNight } });
@@ -126,8 +127,8 @@ export default function WrappedProfileSection({ styles }: { styles: WrappedSecti
         <View style={styles.row}>
           <Ionicons name="sparkles-outline" size={22} color={colors.accent} />
           <View style={styles.rowBody}>
-            <Text style={styles.rowTitle}>Your Wrapped</Text>
-            <Text style={styles.rowSubtitle}>Check in or turn on automatic nights to start your Wrapped.</Text>
+            <Text style={styles.rowTitle}>{LIVE.wrapped ? 'Your Wrapped' : 'Your nights out'}</Text>
+            <Text style={styles.rowSubtitle}>Check in or turn on automatic nights to get a recap card the next morning.</Text>
           </View>
         </View>
       ) : null}
@@ -182,10 +183,14 @@ export default function WrappedProfileSection({ styles }: { styles: WrappedSecti
       </Pressable>
       <View style={styles.divider} />
       {switchRow('Morning-after recap', 'A notification around 11:00 after a night out', !morningOff, toggleMorning)}
-      <View style={styles.divider} />
-      {switchRow('Monthly Wrapped', 'A notification on the 1st', notify.monthly !== false, () => setNotify('monthly', notify.monthly === false))}
-      <View style={styles.divider} />
-      {switchRow('Annual Wrapped', 'A notification in December', notify.annual !== false, () => setNotify('annual', notify.annual === false))}
+      {LIVE.wrapped ? (
+        <>
+          <View style={styles.divider} />
+          {switchRow('Monthly Wrapped', 'A notification on the 1st', notify.monthly !== false, () => setNotify('monthly', notify.monthly === false))}
+          <View style={styles.divider} />
+          {switchRow('Annual Wrapped', 'A notification in December', notify.annual !== false, () => setNotify('annual', notify.annual === false))}
+        </>
+      ) : null}
 
       <WrappedLocationSheet
         visible={askVisible}

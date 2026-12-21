@@ -9,7 +9,11 @@
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#14110D",
     "ios": {
-      "supportsTablet": true
+      "bundleIdentifier": "com.barhop.mobile",
+      "supportsTablet": false,
+      "config": {
+        "usesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "com.barhop.mobile",
@@ -50,6 +54,7 @@
         "expo-camera",
         {
           "cameraPermission": "BarHop uses your camera to take photos at the venue you are at, and to scan night-link QR codes.",
+          "microphonePermission": false,
           "recordAudioAndroid": false
         }
       ],

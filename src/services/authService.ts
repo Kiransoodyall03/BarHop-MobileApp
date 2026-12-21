@@ -1,5 +1,6 @@
 import {
   createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithCredential,
   GoogleAuthProvider,
@@ -31,6 +32,15 @@ export async function signInWithGoogleIdToken(idToken: string): Promise<User> {
   const cred = await signInWithCredential(auth, credential);
   await ensureConsumerUserDoc(cred.user);
   return cred.user;
+}
+
+/** Emails a reset link. An unknown address resolves too, so this never reveals who has an account. */
+export async function sendPasswordReset(email: string): Promise<void> {
+  try {
+    await sendPasswordResetEmail(auth, email.trim());
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'auth/user-not-found') throw error;
+  }
 }
 
 export async function signOutUser(): Promise<void> {

@@ -8,7 +8,7 @@ import Animated, { FadeIn, FadeInDown, FadeInLeft, FadeInRight, FadeInUp } from 
 import Svg, { Circle, Ellipse, Path, Rect } from 'react-native-svg';
 import QRCode from 'react-native-qrcode-svg';
 import BarHopLogo from './BarHopLogo';
-import { PLAY_STORE_URL } from '../utils/links';
+import { STORE_NAME, STORE_URL } from '../utils/links';
 
 export interface Colourway {
   bg: string;
@@ -88,14 +88,18 @@ const ShareCard = forwardRef<View, ShareCardProps>(function ShareCard({ colourwa
           {/* Black on a white tile whatever the slide colour: scanners need the contrast.
               ecl L keeps the code at 29 squares; 18% of the card gives ~6.7px per
               square in the 1080px share, and the padding is the white quiet zone. */}
-          <View style={{ backgroundColor: '#FFFFFF', borderRadius: unit * 1.2, padding: unit * 2 }}>
-            <QRCode value={PLAY_STORE_URL} size={unit * 18} color="#000000" backgroundColor="#FFFFFF" ecl="L" />
-          </View>
+          {STORE_URL ? (
+            <View style={{ backgroundColor: '#FFFFFF', borderRadius: unit * 1.2, padding: unit * 2 }}>
+              <QRCode value={STORE_URL} size={unit * 18} color="#000000" backgroundColor="#FFFFFF" ecl="L" />
+            </View>
+          ) : null}
           <View style={{ marginLeft: unit * 3, alignItems: 'flex-start' }}>
             <BarHopLogo width={unit * 24} onDark={c.dark} />
-            <Text style={{ color: c.ink, fontSize: unit * 3, fontWeight: '800', marginTop: unit * 1, opacity: 0.85 }}>
-              Scan to get BarHop on Google Play
-            </Text>
+            {STORE_URL ? (
+              <Text style={{ color: c.ink, fontSize: unit * 3, fontWeight: '800', marginTop: unit * 1, opacity: 0.85 }}>
+                Scan to get BarHop on {STORE_NAME}
+              </Text>
+            ) : null}
           </View>
       </View>
     </View>

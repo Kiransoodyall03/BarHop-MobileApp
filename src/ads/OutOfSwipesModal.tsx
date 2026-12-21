@@ -11,7 +11,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
-import { adsModule, adsSupported, REWARDED_AD_UNIT_ID } from './adsModule';
+import { AD_REQUEST, adsModule, adsSupported, REWARDED_AD_UNIT_ID } from './adsModule';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { inkScrim, type ThemeColors } from '../theme/colors';
 import type { RootStackParamList } from '../navigation/AppNavigator';
@@ -122,7 +122,7 @@ function RewardedAdButton({ onEarned }: { onEarned: () => void }) {
   const styles = useThemedStyles(createStyles);
   const { colors } = useTheme();
   const { isLoaded, isClosed, isEarnedReward, load, show, error } =
-    useRewardedAd!(REWARDED_AD_UNIT_ID);
+    useRewardedAd!(REWARDED_AD_UNIT_ID, AD_REQUEST);
   const granted = useRef(false);
 
   useEffect(() => {

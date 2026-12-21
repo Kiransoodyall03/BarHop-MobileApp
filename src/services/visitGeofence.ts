@@ -2,6 +2,7 @@
 // Imported on the first line of index.ts: TaskManager.defineTask must run in
 // the bundle's global scope, before any component, so a headless background
 // launch finds the tasks.
+import { Platform } from 'react-native';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { auth } from '../firebase/config';
@@ -45,6 +46,9 @@ TaskManager.defineTask<FenceEvent>(VISIT_FENCE_TASK, async ({ data, error }) => 
       accuracy: Location.Accuracy.High,
       timeInterval: 300_000,
       distanceInterval: 0,
+      // iPhone ignores timeInterval, and by default pauses updates for someone who
+      // sits still, so the 15 minutes would never be seen. Batches of 5 minutes instead.
+      ...(Platform.OS === 'ios' && { pausesUpdatesAutomatically: false, deferredUpdatesInterval: 300_000 }),
     });
     return;
   }

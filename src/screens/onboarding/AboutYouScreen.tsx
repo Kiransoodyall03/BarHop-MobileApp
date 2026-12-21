@@ -7,6 +7,7 @@ import DobField from '../../components/form/DobField';
 import { useOnboarding } from './OnboardingContext';
 import { useAuth } from '../../context/AuthContext';
 import { ageFromDob } from '../../services/profileService';
+import { hasBlockedWords } from '../../utils/blockedWords';
 import { useThemedStyles } from '../../theme/ThemeContext';
 import { withAlpha, type ThemeColors } from '../../theme/colors';
 import type { OnboardingStackParamList } from '../../navigation/OnboardingNavigator';
@@ -29,7 +30,8 @@ export default function AboutYouScreen({ navigation }: Props) {
 
   const age = useMemo(() => (dateOfBirth ? ageFromDob(dateOfBirth) : null), [dateOfBirth]);
   const underage = age !== null && age < MIN_AGE;
-  const valid = firstName.trim().length > 0 && lastName.trim().length > 0 && !!dateOfBirth && !underage;
+  const badName = hasBlockedWords(`${firstName} ${lastName}`);
+  const valid = !badName && firstName.trim().length > 0 && lastName.trim().length > 0 && !!dateOfBirth && !underage;
 
   function handleContinue() {
     setTouched(true);
@@ -66,7 +68,7 @@ export default function AboutYouScreen({ navigation }: Props) {
         placeholder="Last name"
         autoComplete="family-name"
         autoCapitalize="words"
-        error={touched && !lastName.trim() ? 'Last name is required.' : null}
+        error={touched && !lastName.trim() ? 'Last name is required.' : badName ? 'Please choose a different name.' : null}
       />
       <DobField
         value={dateOfBirth}

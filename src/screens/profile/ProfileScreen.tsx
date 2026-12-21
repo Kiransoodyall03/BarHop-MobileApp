@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -28,22 +29,19 @@ import { useIsFocused } from '@react-navigation/native';
 import { removeSampleVenues, seedSampleVenues } from '../../dev/sampleVenues';
 import { useConsumerSubscription } from '../../hooks/useConsumerSubscription';
 import RedeemCodeModal from '../../components/RedeemCodeModal';
+import TermsSheet from '../../components/TermsSheet';
 import NotificationSettings from '../../components/NotificationSettings';
 import WrappedProfileSection from '../../components/WrappedProfileSection';
 import ProUpsellModal from '../../components/ProUpsellModal';
 import { tasteStore, useTaste } from '../../services/tasteStore';
 import { resetGate } from '../../deck/records';
 import type { ResetGateResult } from '../../deck/types';
-import { PRIVACY_URL } from '../../utils/links';
+import { PRIVACY_URL, STORE_NAME, SUBSCRIPTIONS_URL } from '../../utils/links';
 import { toDate } from '../../utils/timestamps';
 import { useTheme, useThemedStyles, type ThemePreference } from '../../theme/ThemeContext';
 import type { ThemeColors } from '../../theme/colors';
 import type { ProfileStackParamList } from '../../navigation/MainTabs';
 import type { RootStackParamList } from '../../navigation/AppNavigator';
-
-// Where Play sends users to cancel or change a subscription. Play requires an
-// in-app path to manage an active subscription.
-const PLAY_SUBSCRIPTIONS_URL = 'https://play.google.com/store/account/subscriptions';
 
 type Props = NativeStackScreenProps<ProfileStackParamList, 'Profile'>;
 
@@ -68,6 +66,7 @@ export default function ProfileScreen({ navigation }: Props) {
     (hideSwipeAnimationsChoice === null ? ' · Matches your device setting' : '');
   const [locating, setLocating] = useState(false);
   const [redeemVisible, setRedeemVisible] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
   const { isPro, tier } = useConsumerSubscription();
   const isFocused = useIsFocused();
   // The Paywall lives on the ROOT stack (reachable from every tab), so it needs
@@ -145,7 +144,7 @@ export default function ProfileScreen({ navigation }: Props) {
   function handleDeleteAccount() {
     Alert.alert(
       'Delete your account?',
-      'This permanently deletes your profile, photos, visits, Wrapped recaps, friends and swipes. It cannot be undone.\n\nIf you pay for Pro, cancel it in Google Play first: deleting your account does not stop the subscription.',
+      `This permanently deletes your profile, photos, visits, Wrapped recaps, friends and swipes. It cannot be undone.\n\nIf you pay for Pro, cancel it in ${STORE_NAME} first: deleting your account does not stop the subscription.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -340,13 +339,13 @@ export default function ProfileScreen({ navigation }: Props) {
       <NotificationSettings styles={styles} />
 
       {/* Subscription — top of the list so it's the first thing a free user
-          sees. Pro users get a manage path instead (required by Play). */}
+          sees. Pro users get a manage path instead (both stores require it). */}
       <View style={styles.section}>
         <Pressable
           style={styles.row}
           onPress={() =>
             isPro
-              ? Linking.openURL(PLAY_SUBSCRIPTIONS_URL)
+              ? Linking.openURL(SUBSCRIPTIONS_URL)
               : rootNavigation.navigate('Paywall', { source: 'profile' })
           }
         >
@@ -361,23 +360,28 @@ export default function ProfileScreen({ navigation }: Props) {
             </Text>
             <Text style={styles.rowSubtitle}>
               {isPro
-                ? 'Change or cancel your plan in Google Play'
+                ? `Change or cancel your plan in ${STORE_NAME}`
                 : 'No ads, unlimited swipes, bigger squads'}
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
         </Pressable>
 
-        <View style={styles.divider} />
+        {/* Apple bans unlocking features with our own codes. */}
+        {Platform.OS !== 'ios' && (
+          <>
+            <View style={styles.divider} />
 
-        <Pressable style={styles.row} onPress={() => setRedeemVisible(true)}>
-          <Ionicons name="ticket-outline" size={22} color={colors.primaryText} />
-          <View style={styles.rowBody}>
-            <Text style={styles.rowTitle}>Redeem a code</Text>
-            <Text style={styles.rowSubtitle}>Unlock Pro with a voucher</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
-        </Pressable>
+            <Pressable style={styles.row} onPress={() => setRedeemVisible(true)}>
+              <Ionicons name="ticket-outline" size={22} color={colors.primaryText} />
+              <View style={styles.rowBody}>
+                <Text style={styles.rowTitle}>Redeem a code</Text>
+                <Text style={styles.rowSubtitle}>Unlock Pro with a voucher</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
+            </Pressable>
+          </>
+        )}
       </View>
 
       <View style={styles.section}>
@@ -535,6 +539,16 @@ export default function ProfileScreen({ navigation }: Props) {
       )}
 
       <View style={styles.section}>
+        <Pressable style={styles.row} onPress={() => setTermsOpen(true)} accessibilityRole="button">
+          <Ionicons name="document-text-outline" size={22} color={colors.primaryText} />
+          <View style={styles.rowBody}>
+            <Text style={styles.rowTitle}>Terms, community rules and contact</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
+        </Pressable>
+
+        <View style={styles.divider} />
+
         <Pressable style={styles.row} onPress={handleSignOut}>
           <Ionicons name="log-out-outline" size={22} color={colors.nope} />
           <View style={styles.rowBody}>
@@ -596,6 +610,7 @@ export default function ProfileScreen({ navigation }: Props) {
       <Text style={styles.version}>BarHop v1.0.0</Text>
     </ScrollView>
 
+    <TermsSheet visible={termsOpen} onClose={() => setTermsOpen(false)} />
     <RedeemCodeModal visible={redeemVisible} onClose={() => setRedeemVisible(false)} />
     <ProUpsellModal
       visible={tasteUpsell.visible}

@@ -28,6 +28,7 @@ import { useThemedStyles } from '../theme/ThemeContext';
 import { inkScrim, type ThemeColors } from '../theme/colors';
 import { describeFirebaseError } from '../utils/firebaseErrors';
 import { toDate } from '../utils/timestamps';
+import { LIVE } from '../utils/liveFeatures';
 
 interface MemoryViewerProps {
   memory: Memory;
@@ -205,7 +206,7 @@ export default function MemoryViewer({ memory, uid, squadId, onClose, onShare }:
             {likeable && !connected && iAmVerified && theyAreVerified ? (
               <Action icon="person-add-outline" label="Add friend" onPress={addFriend} disabled={busy} styles={styles} />
             ) : null}
-            {likeable && !connected && iAmVerified === false ? (
+            {LIVE.verify && likeable && !connected && iAmVerified === false ? (
               <Action icon="shield-checkmark-outline" label="Verify to connect" onPress={verify} disabled={busy} styles={styles} />
             ) : null}
             <Action icon="flag-outline" label="Report" onPress={() => setReporting(true)} disabled={busy} styles={styles} />

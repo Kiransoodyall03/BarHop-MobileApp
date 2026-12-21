@@ -22,6 +22,7 @@ import { useSquad } from '../../context/SquadContext';
 import { ageFromDob, updateProfile } from '../../services/profileService';
 import { uploadAvatar } from '../../services/avatarService';
 import { propagatePhotoToMySquads } from '../../services/squadService';
+import { hasBlockedWords } from '../../utils/blockedWords';
 import { describeFirebaseError } from '../../utils/firebaseErrors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import type { ThemeColors } from '../../theme/colors';
@@ -63,8 +64,9 @@ export default function EditProfileScreen({ navigation }: Props) {
 
   const age = useMemo(() => (dateOfBirth ? ageFromDob(dateOfBirth) : null), [dateOfBirth]);
   const underage = age !== null && age < MIN_AGE;
+  const badName = hasBlockedWords(`${firstName} ${lastName}`);
   const valid =
-    firstName.trim().length > 0 && lastName.trim().length > 0 && !!dateOfBirth && !underage;
+    !badName && firstName.trim().length > 0 && lastName.trim().length > 0 && !!dateOfBirth && !underage;
 
   function toggleCategory(category: string) {
     setFavoriteCategories((current) =>
@@ -197,7 +199,7 @@ export default function EditProfileScreen({ navigation }: Props) {
           onChangeText={setLastName}
           placeholder="Last name"
           autoCapitalize="words"
-          error={touched && !lastName.trim() ? 'Last name is required.' : null}
+          error={touched && !lastName.trim() ? 'Last name is required.' : badName ? 'Please choose a different name.' : null}
         />
         <DobField
           value={dateOfBirth}

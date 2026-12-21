@@ -6,11 +6,13 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
   doc,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
+import { confirmed } from './memoryService';
 import { sendSquadChatNotification } from './pushService';
 import type { Squad, SquadMessage } from '../types';
 
@@ -80,6 +82,18 @@ export async function sendMessage(
           ? `📍 ${venue.name}${trimmed ? ` — ${trimmed}` : ''}`
           : trimmed;
   void sendSquadChatNotification(tokens, senderName, body, squadId);
+}
+
+/**
+ * Reports a chat message to whoever reads `reports/`. It uses the photo reports'
+ * shape, so the live rules already accept it: `memoryId` names the message, and
+ * the reason carries the sender and text, because the squad may be gone by then.
+ */
+export async function reportMessage(squadId: string, message: SquadMessage, uid: string): Promise<void> {
+  const id = `chat~${squadId}~${message.id}`;
+  const content = message.text || message.gifUrl || message.sticker || message.venueName || '';
+  const reason = Array.from(`Chat message from ${message.senderId}: ${content}`).slice(0, 200).join('');
+  await confirmed(setDoc(doc(db, 'reports', `${id}_${uid}`), { memoryId: id, reason, createdAt: serverTimestamp() }));
 }
 
 /** Keeps this member's push token on the squad doc current (own key only). */

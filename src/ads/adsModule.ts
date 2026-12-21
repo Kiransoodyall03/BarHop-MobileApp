@@ -6,6 +6,8 @@
 // no ad cards are injected and the rewarded flow is simulated. In a dev/
 // standalone build (npx expo run:android) the real SDK loads.
 
+import { Platform } from 'react-native';
+
 type AdsLibrary = typeof import('react-native-google-mobile-ads');
 
 let loaded: AdsLibrary | null = null;
@@ -31,14 +33,28 @@ export function initializeAds(): void {
     .catch((error: unknown) => console.warn('[adsModule] initialize failed:', error));
 }
 
-// Ad unit IDs: real IDs come from .env (EXPO_PUBLIC_ADMOB_*); in dev builds
-// without env values we fall back to Google's public test units. TEST ADS
-// ONLY until real AdMob units exist — clicking real ads yourself violates
-// AdMob invalid-traffic policy.
+const IOS = Platform.OS === 'ios';
+
+// iPhone asks for non-personalised ads only: BarHop shows no tracking prompt
+// there, and Apple forbids ad tracking without one.
+export const AD_REQUEST = { requestNonPersonalizedAdsOnly: IOS };
+
+// Dev and preview builds (eas.json sets EXPO_PUBLIC_TEST_ADS) always use
+// Google's public test units: the team clicking real ads violates AdMob's
+// invalid-traffic policy. Other builds use the real IDs from EXPO_PUBLIC_ADMOB_*.
+// An ad unit belongs to one platform's AdMob app, so iPhone has its own.
+const useTestAds = __DEV__ || process.env.EXPO_PUBLIC_TEST_ADS === 'true';
+
 export const NATIVE_AD_UNIT_ID: string =
-  process.env.EXPO_PUBLIC_ADMOB_NATIVE_AD_UNIT ||
-  (__DEV__ && adsModule ? adsModule.TestIds.NATIVE : '');
+  (useTestAds
+    ? adsModule?.TestIds.NATIVE
+    : IOS
+      ? process.env.EXPO_PUBLIC_ADMOB_IOS_NATIVE_AD_UNIT
+      : process.env.EXPO_PUBLIC_ADMOB_NATIVE_AD_UNIT) ?? '';
 
 export const REWARDED_AD_UNIT_ID: string =
-  process.env.EXPO_PUBLIC_ADMOB_REWARDED_AD_UNIT ||
-  (__DEV__ && adsModule ? adsModule.TestIds.REWARDED : '');
+  (useTestAds
+    ? adsModule?.TestIds.REWARDED
+    : IOS
+      ? process.env.EXPO_PUBLIC_ADMOB_IOS_REWARDED_AD_UNIT
+      : process.env.EXPO_PUBLIC_ADMOB_REWARDED_AD_UNIT) ?? '';

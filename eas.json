@@ -7,7 +7,10 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
-      "environment": "development"
+      "environment": "development",
+      "env": {
+        "EXPO_PUBLIC_TEST_ADS": "true"
+      }
     },
     "preview": {
       "distribution": "internal",
@@ -16,6 +19,7 @@
         "buildType": "apk"
       },
       "env": {
+        "EXPO_PUBLIC_TEST_ADS": "true",
         "SENTRY_DISABLE_AUTO_UPLOAD": "true"
       }
     },

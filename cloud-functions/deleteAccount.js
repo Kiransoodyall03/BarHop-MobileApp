@@ -24,11 +24,12 @@ exports.deleteMyAccount = onCall({timeoutSeconds: 300}, async (request) => {
   if (!uid) throw new HttpsError("unauthenticated", "Sign in first.");
   const db = admin.firestore();
 
-  // The users doc is shared with the Creator webapp: never delete a venue owner's
-  // business account from the consumer app.
+  // The users doc is shared with the Creator webapp: never delete a business account
+  // from the consumer app. An owner may be registered, or still paying, with no venue.
+  const user = (await db.doc(`users/${uid}`).get()).data() || {};
   const owned = await db.collection("venues").where("ownerId", "==", uid).limit(1).get();
-  if (!owned.empty) {
-    throw new HttpsError("failed-precondition", "This account also runs a venue on BarHop Creator. Contact support to delete it.");
+  if (!owned.empty || user.businessRole || user.businessProfile || user.paystackCustomerCode) {
+    throw new HttpsError("failed-precondition", "This is also a BarHop Creator business account. Contact support to delete it.");
   }
 
   const writer = db.bulkWriter();
@@ -38,22 +39,20 @@ exports.deleteMyAccount = onCall({timeoutSeconds: 300}, async (request) => {
       .where(FieldPath.documentId(), ">=", `${uid}_`)
       .where(FieldPath.documentId(), "<", `${uid}_`);
 
-  // Squads: leave each one the way the app does, or end it when they host it.
+  // Chat messages, in every squad they were ever in (needs the messages.senderId collection-group index).
+  for (const m of await query(db.collectionGroup("messages").where("senderId", "==", uid))) {
+    writer.update(m.ref, {senderName: "Deleted user"});
+  }
+
+  // Squads: leave each one the way the app does, and end the ones they host.
   for (const s of await query(db.collection("squads").where("members", "array-contains", uid))) {
-    const squad = s.data();
-    for (const m of await query(s.ref.collection("messages").where("senderId", "==", uid))) {
-      writer.update(m.ref, {senderName: "Deleted user"});
-    }
-    if (squad.hostId === uid) {
-      writer.update(s.ref, {isActive: false, memberLocations: FieldValue.delete()});
-    } else {
-      const gone = FieldValue.delete();
-      writer.update(s.ref, {
-        members: FieldValue.arrayRemove(uid),
-        [`memberNames.${uid}`]: gone, [`memberPhotos.${uid}`]: gone,
-        [`memberLocations.${uid}`]: gone, [`memberPushTokens.${uid}`]: gone,
-      });
-    }
+    const gone = FieldValue.delete();
+    const hosts = s.data().hostId === uid;
+    writer.update(s.ref, {
+      members: FieldValue.arrayRemove(uid),
+      [`memberNames.${uid}`]: gone, [`memberPhotos.${uid}`]: gone, [`memberPushTokens.${uid}`]: gone,
+      ...(hosts ? {isActive: false, memberLocations: gone} : {[`memberLocations.${uid}`]: gone}),
+    });
   }
   for (const d of await query(db.collection("squadPins").where("hostId", "==", uid))) del(d.ref);
 

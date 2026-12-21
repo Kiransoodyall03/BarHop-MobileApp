@@ -112,6 +112,16 @@
   ],
   "fieldOverrides": [
     {
+      "//": "deleteMyAccount: a deleted user's chat messages across every squad, including ones they left.",
+      "collectionGroup": "messages",
+      "fieldPath": "senderId",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION" },
+        { "order": "DESCENDING", "queryScope": "COLLECTION" },
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+      ]
+    },
+    {
       "//": "TTL: night QR invites, 10 minutes at most.",
       "collectionGroup": "nightInvites",
       "fieldPath": "expiresAt",

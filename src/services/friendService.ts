@@ -107,7 +107,6 @@ export function snapshotOf(
   return {
     displayName,
     photoURL: profile?.photoURL ?? null,
-    expoPushToken: profile?.expoPushToken ?? null,
   };
 }
 

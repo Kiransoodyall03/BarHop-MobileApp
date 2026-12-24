@@ -353,6 +353,8 @@ service cloud.firestore {
           && chatExtrasValid()
           // Only the SENDER needs Pro; the users/ get() runs only when a Pro extra is present.
           && (!usesProChatExtra() || isProUser());
+        // Removing a reported message from the admin console.
+        allow delete: if isAdmin();
       }
       function chatExtrasValid() {
         let d = request.resource.data;
@@ -672,6 +674,10 @@ service cloud.firestore {
              .data.arrivedAt <= request.time - duration.value(15, 'm');
 
       allow update: if request.auth != null && (ownerChangesAudience() || likeCountStep());
+      // Reviewing a reported photo in the admin console: look it up by id, hide or unhide it.
+      allow get: if isAdmin();
+      allow update: if isAdmin() && request.resource.data.hidden is bool
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hidden']);
       allow delete: if request.auth != null && resource.data.ownerId == request.auth.uid;
 
       // Visibility, and the two file URLs under that visibility's own folder.
@@ -772,7 +778,7 @@ service cloud.firestore {
     }
 
     // reports/{memoryId}_{uid}: one report per person per photo; countReports hides
-    // a photo at 3. Nobody reads them from a client.
+    // a photo at 3. Only the admin console reads them, and clears them once reviewed.
     match /reports/{reportId} {
       allow create: if request.auth != null
         && request.resource.data.keys().hasOnly(['memoryId', 'reason', 'createdAt'])
@@ -780,7 +786,8 @@ service cloud.firestore {
         && reportId == request.resource.data.memoryId + '_' + request.auth.uid
         && request.resource.data.reason is string && request.resource.data.reason.size() <= 200
         && request.resource.data.createdAt == request.time;
-      allow read, update, delete: if false;
+      allow read, delete: if isAdmin();
+      allow update: if false;
     }
 
     // leaderboard/venues and leaderboard/users: written hourly by publishLeaderboard.

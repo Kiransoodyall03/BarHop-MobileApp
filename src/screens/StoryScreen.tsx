@@ -722,7 +722,7 @@ export default function StoryScreen({ navigation, route }: Props) {
     setHidePicker(false);
     if (!uid) return;
     setSharing(true); // pauses auto-advance while the alert is up
-    Alert.alert(h.label, 'It will be left out of every recap. Undo it in Profile → Hidden from recaps.', [
+    Alert.alert(h.label, 'It will be left out of every recap. Undo it in Profile → Wrapped Settings.', [
       { text: 'Cancel', style: 'cancel', onPress: () => setSharing(false) },
       {
         text: 'Hide',

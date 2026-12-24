@@ -197,7 +197,6 @@ export default function VenueDetailsSheet({ venue, onClose, onLinkTap }: VenueDe
                     setSentTo(venue.id);
                     sendMessage(
                       squadId,
-                      squad,
                       user.uid,
                       squad.memberNames[user.uid] || 'Me',
                       '',

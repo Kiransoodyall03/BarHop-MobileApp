@@ -26,7 +26,6 @@ import {
   MAX_MESSAGE_LENGTH,
   reportMessage,
   sendMessage,
-  syncSquadPushToken,
   type MessageExtras,
 } from '../services/chatService';
 import { setOpenChat } from '../services/pushService';
@@ -88,13 +87,6 @@ export default function SquadChatScreen({ navigation, route }: Props) {
     AsyncStorage.setItem(BUBBLE_KEY, id).catch(() => {});
   };
 
-  // Register this device so squad-mates' messages can reach it.
-  useEffect(() => {
-    if (squad && user) {
-      syncSquadPushToken(squadId, squad, user.uid, profile?.expoPushToken).catch(() => {});
-    }
-  }, [squadId, squad, user, profile?.expoPushToken]);
-
   const myName = (user && squad?.memberNames[user.uid]) || 'Me';
 
   // A lapsed Pro keeps their saved pick locally but sends plain bubbles, or rules would reject.
@@ -109,7 +101,7 @@ export default function SquadChatScreen({ navigation, route }: Props) {
     const text = draft;
     setDraft('');
     setError(null);
-    sendMessage(squadId, squad, user.uid, myName, text, undefined, { bubble: sendBubble }).catch(() => {
+    sendMessage(squadId, user.uid, myName, text, undefined, { bubble: sendBubble }).catch(() => {
       setDraft(text);
       setError("Couldn't send. Check your connection and try again.");
     });
@@ -119,7 +111,7 @@ export default function SquadChatScreen({ navigation, route }: Props) {
     if (!squad || !user) return;
     setError(null);
     setTrayOpen(false);
-    sendMessage(squadId, squad, user.uid, myName, '', undefined, extras).catch(() =>
+    sendMessage(squadId, user.uid, myName, '', undefined, extras).catch(() =>
       setError("Couldn't send. Check your connection and try again.")
     );
   };
@@ -147,7 +139,7 @@ export default function SquadChatScreen({ navigation, route }: Props) {
   const confirmBlock = ({ senderId, senderName }: SquadMessage) =>
     Alert.alert(
       `Block ${senderName}?`,
-      "You won't see their messages or photos, and they can't send you friend requests. This also ends any friendship or night link. They stay in this squad, so leave it to stop their notifications too.",
+      "You won't see their messages or photos, and they can't send you friend requests. This also ends any friendship or night link. They stay in this squad until you leave it.",
       [
         { text: 'Cancel', style: 'cancel' },
         {

@@ -1,11 +1,10 @@
 // Distance + travel-time estimation between itinerary stops.
 //
-// MVP estimates are haversine-based (straight-line distance with an urban
-// wiggle factor). Upgrading to real routes/times = Google Directions API via
-// react-native-maps-directions (requires a billed API key) — swap inside
-// estimateTravel and the ItineraryScreen polyline when that lands.
+// Estimates are haversine-based (straight-line distance with an urban wiggle
+// factor). The plan's map shows Google's real route and times when it has them
+// (usePlanRoute) and falls back to these.
 
-interface LatLng {
+export interface LatLng {
   latitude: number;
   longitude: number;
 }
@@ -21,6 +20,31 @@ export function haversineKm(a: LatLng, b: LatLng): number {
   const h =
     Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
   return 2 * EARTH_RADIUS_KM * Math.asin(Math.sqrt(h));
+}
+
+/** Unpacks Google's encoded polyline: each value is the step from the last, times 1e5, in 5-bit chunks. */
+export function decodePolyline(encoded: string): LatLng[] {
+  const points: LatLng[] = [];
+  let i = 0;
+  const step = () => {
+    let bits = 0;
+    let shift = 0;
+    let chunk: number;
+    do {
+      chunk = encoded.charCodeAt(i++) - 63;
+      bits |= (chunk & 31) << shift;
+      shift += 5;
+    } while (chunk >= 32);
+    return bits & 1 ? ~(bits >> 1) : bits >> 1;
+  };
+  let latitude = 0;
+  let longitude = 0;
+  while (i < encoded.length) {
+    latitude += step();
+    longitude += step();
+    points.push({ latitude: latitude / 1e5, longitude: longitude / 1e5 });
+  }
+  return points;
 }
 
 export interface TravelEstimate {

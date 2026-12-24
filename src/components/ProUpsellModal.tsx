@@ -4,6 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
+import { useConsumerSubscription } from '../hooks/useConsumerSubscription';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { inkScrim, type ThemeColors } from '../theme/colors';
 import type { RootStackParamList } from '../navigation/AppNavigator';
@@ -12,7 +13,7 @@ interface ProUpsellModalProps {
   visible: boolean;
   title?: string;
   message?: string;
-  /** CTA copy — pass "Upgrade to Elite" when a Pro user hits a Pro cap. */
+  /** CTA copy — pass upgradeCtaLabel, which reads "Got it" for a Pro user at a Pro cap. */
   ctaLabel?: string;
   onClose: () => void;
   /** Which surface triggered this, recorded on the Paywall route. */
@@ -38,11 +39,13 @@ export default function ProUpsellModal({
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { isPro } = useConsumerSubscription();
 
   function handleUpgradePress() {
     // Dismiss this modal — and any parent modal — BEFORE navigating, or the
     // still-mounted RN modal sits on top of the Paywall.
     onClose();
+    if (isPro) return; // at a Pro cap there is nothing left to buy
     onDismissParent?.();
     navigation.navigate('Paywall', { source });
   }
@@ -70,9 +73,11 @@ export default function ProUpsellModal({
             </LinearGradient>
           </Pressable>
 
-          <Pressable style={styles.laterButton} onPress={onClose} hitSlop={8}>
-            <Text style={styles.laterText}>Maybe later</Text>
-          </Pressable>
+          {!isPro && (
+            <Pressable style={styles.laterButton} onPress={onClose} hitSlop={8}>
+              <Text style={styles.laterText}>Maybe later</Text>
+            </Pressable>
+          )}
         </View>
       </View>
     </Modal>

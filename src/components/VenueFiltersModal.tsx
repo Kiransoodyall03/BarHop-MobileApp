@@ -115,7 +115,7 @@ export default function VenueFiltersModal({
             <Text style={styles.sectionNote}>
               {hasLocation
                 ? 'Show venues within…'
-                : 'Enable location (Profile → Location) to filter by distance.'}
+                : 'Enable location (Profile → Account Settings → Location) to filter by distance.'}
             </Text>
             <View pointerEvents={interactive && hasLocation ? 'auto' : 'none'}>
               <ChipSelect

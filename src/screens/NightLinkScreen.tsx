@@ -8,6 +8,7 @@ import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 import { useAuth } from '../context/AuthContext';
 import { useFriends } from '../context/FriendsContext';
@@ -23,7 +24,7 @@ import {
   type NightLink,
 } from '../services/nightLinkService';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-import type { ThemeColors } from '../theme/colors';
+import { LIT_GRADIENT, type ThemeColors } from '../theme/colors';
 import { describeFirebaseError } from '../utils/firebaseErrors';
 import { toDate } from '../utils/timestamps';
 
@@ -136,6 +137,13 @@ export default function NightLinkScreen({ navigation, route }: Props) {
         </Pressable>
         <Text style={styles.title} accessibilityRole="header">Link my night</Text>
       </View>
+      {!scanning && !invite ? (
+        <LinearGradient colors={LIT_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
+          <View style={[styles.print, styles.printLeft]}><Ionicons name="happy" size={46} color={LIT_GRADIENT[0]} /></View>
+          <View style={[styles.print, styles.printRight]}><Ionicons name="happy" size={46} color={LIT_GRADIENT[1]} /></View>
+          <View style={styles.join}><Ionicons name="link" size={24} color="#FFFFFF" /></View>
+        </LinearGradient>
+      ) : null}
       <Text style={styles.body}>
         Met someone tonight? Link up and you'll both see every photo the other posts tonight, except private ones. It covers this night only.
       </Text>
@@ -162,9 +170,11 @@ export default function NightLinkScreen({ navigation, route }: Props) {
 
       {invite ? (
         <View style={styles.card}>
-          <View style={styles.qr} accessible accessibilityRole="image" accessibilityLabel="Your night QR code">
-            <QRCode value={nightUrlFor(invite.token)} size={220} color="#000000" backgroundColor="#FFFFFF" />
-          </View>
+          <LinearGradient colors={LIT_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.qrFrame}>
+            <View style={styles.qr} accessible accessibilityRole="image" accessibilityLabel="Your night QR code">
+              <QRCode value={nightUrlFor(invite.token)} size={220} color="#000000" backgroundColor="#FFFFFF" />
+            </View>
+          </LinearGradient>
           <Text style={styles.small}>Works once, for one person, until {new Date(invite.expiresAt).toTimeString().slice(0, 5)}.</Text>
         </View>
       ) : null}
@@ -204,7 +214,7 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.background },
     header: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
-    title: { color: colors.text, fontSize: 24, fontWeight: '800' },
+    title: { color: colors.text, fontSize: 28, fontWeight: '900' },
     body: { color: colors.textMuted, fontSize: 15, lineHeight: 22, marginBottom: 18 },
     card: {
       alignItems: 'center',
@@ -216,7 +226,13 @@ const createStyles = (colors: ThemeColors) =>
       marginBottom: 16,
     },
     cardTitle: { color: colors.text, fontSize: 16, fontWeight: '700', marginBottom: 14, textAlign: 'center' },
-    qr: { backgroundColor: '#FFFFFF', padding: 18, borderRadius: 12, marginBottom: 12 },
+    qr: { backgroundColor: '#FFFFFF', padding: 18, borderRadius: 18 },
+    qrFrame: { borderRadius: 24, padding: 6, marginBottom: 14 },
+    hero: { height: 190, borderRadius: 26, marginBottom: 18, alignItems: 'center', justifyContent: 'center' },
+    print: { position: 'absolute', width: 96, height: 124, borderRadius: 16, backgroundColor: '#000000', borderWidth: 4, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+    printLeft: { transform: [{ translateX: -46 }, { rotate: '-9deg' }] },
+    printRight: { transform: [{ translateX: 46 }, { rotate: '8deg' }] },
+    join: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#000000', borderWidth: 3, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
     scanner: { width: '100%', aspectRatio: 1, borderRadius: 18, overflow: 'hidden', marginBottom: 16, backgroundColor: '#000000' },
     spinner: { marginBottom: 12 },
     primary: { alignSelf: 'stretch', backgroundColor: colors.primary, borderRadius: 14, paddingVertical: 14, alignItems: 'center' },

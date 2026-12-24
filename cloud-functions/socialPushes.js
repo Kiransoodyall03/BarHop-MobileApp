@@ -1,14 +1,15 @@
 /* eslint-disable max-len, valid-jsdoc, require-jsdoc -- ported from BarHop-MobileApp/cloud-functions, which documents with plain comments */
 
-// socialPushes — notifications about what other people did: friend requests,
-// squad joins and matches, friends' photos, and likes on your photos.
+// socialPushes — notifications about what other people did: friend requests and
+// matches, squad joins and matches, squad chat, friends' photos, and likes on your photos.
 //
 // Deploy from the Creator webapp repo, like the other functions here:
 //   Object.assign(exports, require("./socialPushes").triggers);
-//   firebase deploy --only functions:pushFriendship,functions:pushSquad,functions:pushMemory,functions:pushLike
+//   firebase deploy --only functions:pushFriendship,functions:pushSquad,functions:pushChat,functions:pushMatch,functions:pushMemory,functions:pushLike
 //
 // Opt-outs are users/{uid}.notify.{friends|squad|photos}; absent = on. Nobody is
-// told about someone they blocked. No push names a venue: it shows on a lock screen.
+// told about someone they blocked. Only chat, which repeats what a member typed,
+// can name a venue: a push shows on a lock screen.
 // shortcut: a retried event can send twice, and deleting and re-sending a friend request pushes again; keep a sent-log if people complain.
 
 const {onDocumentCreated, onDocumentUpdated, onDocumentWritten} = require("firebase-functions/v2/firestore");
@@ -51,6 +52,39 @@ const pushSquad = onDocumentUpdated("squads/{squadId}", async (event) => {
   for (const push of squadPushes(event.data?.before?.data(), event.data?.after?.data())) {
     await pushTo(push.to, "squad", push.actor, push.message);
   }
+});
+
+const pushChat = onDocumentCreated("squads/{squadId}/messages/{id}", async (event) => {
+  const m = event.data?.data();
+  if (!m) return;
+  const {squadId} = event.params;
+  const squad = (await admin.firestore().doc(`squads/${squadId}`).get()).data();
+  const shared = squad?.memberPushTokens || {};
+  await pushTo((squad?.members || []).filter((uid) => !oldAppSent(shared[m.senderId], shared[uid])), "chat", m.senderId, chatPush(m, squadId));
+});
+
+// A new like on a place that a friend already likes. userLikes exists only while its owner shares likes.
+const pushMatch = onDocumentWritten("userLikes/{uid}", async (event) => {
+  const me = event.params.uid;
+  const was = new Set(event.data?.before?.data()?.venueIds);
+  const added = (event.data?.after?.data()?.venueIds || []).filter((id) => !was.has(id));
+  if (added.length === 0) return;
+  const db = admin.firestore();
+  const mine = await db.collection("friendships").where("users", "array-contains", me).get();
+  const friends = mine.docs.map((d) => d.data())
+      .filter((f) => f.status === "accepted")
+      .map((f) => ({uid: f.users.find((u) => u !== me), profiles: f.profiles || {}}))
+      .filter(({uid, profiles}) => !oldAppSent(profiles[me]?.expoPushToken, profiles[uid]?.expoPushToken));
+  if (friends.length === 0) return;
+  const likes = await db.getAll(...friends.map(({uid}) => db.doc(`userLikes/${uid}`)));
+  const matched = friends.filter((_, i) => (likes[i].data()?.venueIds || []).some((id) => added.includes(id)));
+  if (matched.length === 0) return;
+  await pushTo(matched.map(({uid}) => uid), "matches", me, {
+    title: "It's a match! 🍻",
+    body: `You and ${nameOf(matched[0].profiles[me]?.displayName)} like the same place. Tap to see it.`,
+    channelId: "matches",
+    data: {type: "friend-match"},
+  });
 });
 
 // The first photo someone shares each night, to the people who can see it.
@@ -96,9 +130,17 @@ const pushLike = onDocumentCreated("memories/{memoryId}/likes/{uid}", async (eve
   });
 });
 
-exports.triggers = {pushFriendship, pushSquad, pushMemory, pushLike};
+exports.triggers = {pushFriendship, pushSquad, pushChat, pushMatch, pushMemory, pushLike};
+exports.pushTo = pushTo; // countReports uses it too
 
 // ── Pure parts (checked offline by scripts/admin/check-functions.js) ───────
+
+// App 1.3.0 and older copy push tokens into squads and friendships, and send chat
+// and match pushes from the phone. Both tokens there means that phone already told
+// this person. shortcut: delete once nobody runs 1.3.0.
+function oldAppSent(actorToken, targetToken) {
+  return !!(actorToken && targetToken);
+}
 
 // Names are typed by users: one line, and short enough to leave room for the text.
 function nameOf(name) {
@@ -174,4 +216,14 @@ function squadPushes(before, after) {
   return pushes;
 }
 
-exports._pure = {nameOf, tokensFor, milestoneOf, friendshipPush, squadPushes};
+// squadId lets the app hide the banner while that chat is open.
+function chatPush(m, squadId) {
+  const text = String(m.text || "").trim();
+  let body = text;
+  if (m.kind === "sticker") body = "sent a sticker";
+  else if (m.kind === "gif") body = "sent a GIF";
+  else if (m.venueName) body = `📍 ${m.venueName}${text ? ` — ${text}` : ""}`;
+  return {title: nameOf(m.senderName), body, channelId: "chat", data: {type: "squad-chat", squadId}};
+}
+
+exports._pure = {nameOf, tokensFor, milestoneOf, friendshipPush, squadPushes, chatPush};

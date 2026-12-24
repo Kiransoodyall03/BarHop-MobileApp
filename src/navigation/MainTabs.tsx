@@ -18,6 +18,9 @@ import FriendsScreen from '../screens/FriendsScreen';
 import FriendMatchesScreen from '../screens/FriendMatchesScreen';
 import ProfileScreen from '../screens/profile/ProfileScreen';
 import EditProfileScreen from '../screens/profile/EditProfileScreen';
+import NotificationSettingsScreen from '../screens/profile/NotificationSettingsScreen';
+import WrappedSettingsScreen from '../screens/profile/WrappedSettingsScreen';
+import AccountSettingsScreen from '../screens/profile/AccountSettingsScreen';
 import { useTheme } from '../theme/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { useFriends } from '../context/FriendsContext';
@@ -37,6 +40,9 @@ export type MainTabsParamList = {
 export type ProfileStackParamList = {
   Profile: undefined;
   EditProfile: undefined;
+  NotificationSettings: undefined;
+  WrappedSettings: undefined;
+  AccountSettings: undefined;
 };
 
 export type FriendsStackParamList = {
@@ -80,6 +86,9 @@ function ProfileStackNavigator() {
         component={EditProfileScreen}
         options={{ title: 'Edit Profile' }}
       />
+      <ProfileStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{ title: 'Notifications' }} />
+      <ProfileStack.Screen name="WrappedSettings" component={WrappedSettingsScreen} options={{ title: 'Wrapped Settings' }} />
+      <ProfileStack.Screen name="AccountSettings" component={AccountSettingsScreen} options={{ title: 'Account Settings' }} />
     </ProfileStack.Navigator>
   );
 }

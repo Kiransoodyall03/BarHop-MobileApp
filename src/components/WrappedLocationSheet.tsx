@@ -78,7 +78,7 @@ export default function WrappedLocationSheet({ visible, onDone }: WrappedLocatio
           <Text style={styles.body}>
             Automatic nights never store where you are, only which listed venue you visited and when.
             LGBTQ+ and adult venues are never recorded automatically. You can turn this off any time
-            in Profile. (Separately, while the map is open your squad sees where you are.)
+            in Profile → Wrapped Settings. (Separately, while the map is open your squad sees where you are.)
           </Text>
           <Pressable
             style={({ pressed }) => [styles.primary, pressed && styles.dim]}

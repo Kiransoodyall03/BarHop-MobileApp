@@ -55,7 +55,8 @@ export default function LgbtqConsentSheet({ visible, onGrant, onDecline, onClose
           </Text>
           <Text style={styles.body}>
             You can sync it to your account so it follows you to other phones, or keep it on this
-            phone only. The mode works either way, and you can stop syncing any time in Profile.
+            phone only. The mode works either way, and you can stop syncing any time in
+            Profile → Account Settings.
           </Text>
 
           <Pressable onPress={openPolicy} hitSlop={6} accessibilityRole="link">

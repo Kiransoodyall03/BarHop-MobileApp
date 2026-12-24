@@ -34,7 +34,7 @@ const SECTIONS: { title: string; body: string }[] = [
   },
   {
     title: 'The legal part',
-    body: "You can stop using BarHop and delete your account any time in Profile. If these terms change in a way that matters, we'll tell you in the app. South African law applies, and nothing here takes away rights you have under consumer law.",
+    body: "You can stop using BarHop and delete your account any time in Profile → Account Settings. If these terms change in a way that matters, we'll tell you in the app. South African law applies, and nothing here takes away rights you have under consumer law.",
   },
 ];
 

@@ -24,10 +24,8 @@ import {
 } from '../services/friendService';
 import { confirmed } from '../services/memoryService';
 import { nightTokenFrom, unlinkEverywhere } from '../services/nightLinkService';
-import {
-  registerForPushNotifications,
-  sendMatchNotification,
-} from '../services/pushService';
+import { registerForPushNotifications } from '../services/pushService';
+import { clearSquadPushTokens } from '../services/squadService';
 import {
   friendUidOf,
   type FriendMatch,
@@ -69,11 +67,11 @@ interface FriendsContextValue {
   pendingNightToken: string | null;
   clearPendingNightToken: () => void;
   /**
-   * Call right after a solo right-swipe. Notifies any friend who had already
-   * liked the venue and returns their display names so the caller can show the
-   * match celebration. Returns [] when nobody matched.
+   * Call right after a solo right-swipe. Returns the names of friends who had
+   * already liked the venue, for the match celebration ([] when nobody did). The
+   * server notifies them (cloud-functions/socialPushes.js, pushMatch).
    */
-  announceLike: (venueId: string, venueName: string) => string[];
+  announceLike: (venueId: string) => string[];
 }
 
 const EMPTY: FriendsContextValue = {
@@ -168,12 +166,14 @@ export function FriendsProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!user) return;
     void registerForPushNotifications(user.uid);
+    // App 1.3.0 and older left this token where the whole squad could read it.
+    clearSquadPushTokens(user.uid).catch(() => undefined);
   }, [user]);
 
-  // Keep our denormalized snapshot (name / photo / push token) current on every
+  // Keep our denormalized snapshot (name / photo) current on every
   // friendship. Only writes to documents that are actually stale, which is what
   // stops this from looping against its own listener. A request I haven't
-  // answered gets nothing: my push token must not reach a stranger who asked.
+  // answered gets nothing: a stranger who asked learns nothing about me.
   useEffect(() => {
     if (!user || !friendships.length) return;
     const mine = snapshotOf(profile);
@@ -183,7 +183,7 @@ export function FriendsProvider({ children }: PropsWithChildren) {
       return (
         stored?.displayName !== mine.displayName ||
         stored?.photoURL !== mine.photoURL ||
-        (stored?.expoPushToken ?? null) !== (mine.expoPushToken ?? null)
+        !!stored?.expoPushToken // left by app 1.3.0 or older; writing the snapshot removes it
       );
     });
     if (!stale.length) return;
@@ -195,7 +195,6 @@ export function FriendsProvider({ children }: PropsWithChildren) {
     profile?.firstName,
     profile?.lastName,
     profile?.photoURL,
-    profile?.expoPushToken,
     profile,
   ]);
 
@@ -351,20 +350,14 @@ export function FriendsProvider({ children }: PropsWithChildren) {
   // just swiped, so their own like hasn't round-tripped through Firestore yet
   // and the derived intersection wouldn't include it.
   const announceLike = useCallback(
-    (venueId: string, venueName: string): string[] => {
+    (venueId: string): string[] => {
       if (!user || !profile?.socialDiscoveryEnabled) return [];
-      const myName = snapshotOf(profile).displayName;
       const names: string[] = [];
 
       for (const friendship of accepted) {
         const otherUid = friendUidOf(friendship, user.uid);
         if (!(friendLikes[otherUid] ?? []).includes(venueId)) continue;
         names.push(friendship.profiles?.[otherUid]?.displayName ?? 'a friend');
-        void sendMatchNotification(
-          friendship.profiles?.[otherUid]?.expoPushToken,
-          myName,
-          venueName
-        );
       }
       return names;
     },

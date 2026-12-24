@@ -38,24 +38,119 @@ const admin = require("firebase-admin");
 // RevenueCat → Project settings → Webhooks.
 const REVENUECAT_WEBHOOK_SECRET = defineSecret("REVENUECAT_WEBHOOK_SECRET");
 
-// Events that mean "this user currently has Pro".
+// Events that mean "this user currently has Pro". A free trial arrives as
+// INITIAL_PURCHASE, and a trial turning paid as RENEWAL.
 const GRANTING_EVENTS = new Set([
   "INITIAL_PURCHASE",
   "RENEWAL",
-  "TRIAL_STARTED",
-  "TRIAL_CONVERTED",
   "UNCANCELLATION",
-  "PRODUCT_CHANGE",
   "SUBSCRIPTION_EXTENDED",
+  // Store outage: INITIAL_PURCHASE or EXPIRATION follows within a day.
+  "TEMPORARY_ENTITLEMENT_GRANT",
 ]);
 
-// Events that mean access has actually ENDED. Note CANCELLATION is deliberately
-// NOT here: cancelling only stops renewal, and the user keeps Pro until the
-// period expires. Revoking on CANCELLATION would take away access they paid
-// for. EXPIRATION is the event that fires when the period actually lapses.
-const REVOKING_EVENTS = new Set(["EXPIRATION", "BILLING_ISSUE", "REFUND"]);
+// The one event that means access has ENDED. CANCELLATION (refunds included)
+// and SUBSCRIPTION_PAUSED only stop the next renewal, and after BILLING_ISSUE
+// the store keeps retrying the card. Each is followed by EXPIRATION if access
+// really ends, so revoking on them would take away time already paid for.
+const REVOKING_EVENT = "EXPIRATION";
 
 const PRO_ENTITLEMENT_ID = "pro";
+
+/**
+ * The fields that record a tier on users/{uid}. The audit trail makes billing
+ * disputes debuggable.
+ * @param {string} tier "pro" or "free".
+ * @param {string} type RevenueCat event type.
+ * @return {Object} Fields to merge.
+ */
+function tierFields(tier, type) {
+  return {
+    consumerTier: tier,
+    consumerTierUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    consumerTierSource: `revenuecat:${type}`,
+  };
+}
+
+/**
+ * Which subscription Pro came from and when, so late and repeated events can
+ * be recognised. No rules block matches this path, so clients are denied, and
+ * deleting the account deletes it.
+ * @param {FirebaseFirestore.DocumentReference} userRef The user's document.
+ * @return {FirebaseFirestore.DocumentReference} Billing state document.
+ */
+function stateRef(userRef) {
+  return userRef.collection("billing").doc("revenueCat");
+}
+
+/**
+ * Applies a grant or an expiry to one user.
+ * @param {FirebaseFirestore.Firestore} db Firestore instance.
+ * @param {string} uid Firebase uid.
+ * @param {string} tier "pro" or "free".
+ * @param {Object} event RevenueCat event.
+ * @return {Promise<string>} What happened, for the log.
+ */
+function applyTier(db, uid, tier, event) {
+  const userRef = db.collection("users").doc(uid);
+  const eventAt = event.event_timestamp_ms || Date.now();
+  const subscription = event.original_transaction_id || null;
+
+  return db.runTransaction(async (tx) => {
+    const [user, state] = await tx.getAll(userRef, stateRef(userRef));
+    const last = state.data() || {};
+    if (eventAt < last.eventAt) return "ignored, older than the last event";
+    if (tier === "free") {
+      // Writing here would bring a deleted account's document back.
+      if (!user.exists) return "ignored, no such user";
+      // Changing plan ends the old subscription after the new one starts.
+      if (last.subscription && subscription &&
+          last.subscription !== subscription) {
+        return "ignored, a newer subscription is running";
+      }
+    }
+    tx.set(userRef, tierFields(tier, event.type), {merge: true});
+    tx.set(stateRef(userRef), {eventAt, subscription});
+    return tier;
+  });
+}
+
+/**
+ * Moves Pro when a purchase is restored on another BarHop account. The event
+ * doesn't say whether the subscription is still running, so Pro only moves
+ * when the old account has it.
+ * shortcut: if the old account was deleted, the new one waits for its next
+ * RENEWAL; ask RevenueCat's API here once REVENUECAT_API_KEY has a real value.
+ * @param {FirebaseFirestore.Firestore} db Firestore instance.
+ * @param {Object} event RevenueCat TRANSFER event.
+ * @return {Promise<string>} What happened, for the log.
+ */
+function applyTransfer(db, event) {
+  const refs = (ids) => (ids || []).map((id) => db.collection("users").doc(id));
+  const from = refs(event.transferred_from);
+  const to = refs(event.transferred_to);
+  const eventAt = event.event_timestamp_ms || Date.now();
+  if (!from.length || !to.length) return Promise.resolve("ignored, no users");
+
+  return db.runTransaction(async (tx) => {
+    const users = await tx.getAll(...from, ...to);
+    const states = await tx.getAll(...from.map(stateRef));
+    const isPro = (user) => user.exists && user.data().consumerTier === "pro";
+    const holder = from.findIndex((_, i) => isPro(users[i]) &&
+      !(eventAt < (states[i].data() || {}).eventAt));
+    if (holder === -1) return "ignored, the old account has no Pro to move";
+
+    const {subscription = null} = states[holder].data() || {};
+    tx.set(from[holder], tierFields("free", event.type), {merge: true});
+    tx.set(stateRef(from[holder]), {eventAt, subscription: null});
+    to.forEach((ref, i) => {
+      if (!users[from.length + i].exists) return;
+      tx.set(ref, tierFields("pro", event.type), {merge: true});
+      tx.set(stateRef(ref), {eventAt, subscription});
+    });
+    return "Pro moved to another account";
+  });
+}
 
 exports.revenueCatWebhook = onRequest(
     {secrets: [REVENUECAT_WEBHOOK_SECRET], cors: false},
@@ -84,11 +179,14 @@ exports.revenueCatWebhook = onRequest(
         return;
       }
 
+      // A TRANSFER names two lists of users instead of app_user_id.
+      const isTransfer = event.type === "TRANSFER";
+
       // app_user_id is the Firebase uid (set via Purchases.configure in
       // the app). original_app_user_id is the fallback for
       // aliased/anonymous identities.
       const uid = event.app_user_id || event.original_app_user_id;
-      if (!uid) {
+      if (!uid && !isTransfer) {
         logger.error(
             "revenueCatWebhook: event has no app_user_id",
             {type: event.type},
@@ -114,33 +212,27 @@ exports.revenueCatWebhook = onRequest(
 
       let tier;
       if (GRANTING_EVENTS.has(event.type)) tier = "pro";
-      else if (REVOKING_EVENTS.has(event.type)) tier = "free";
-      else {
-      // TRANSFER, SUBSCRIBER_ALIAS, TEST etc. — acknowledge so RevenueCat
-      // doesn't retry, but change nothing.
+      else if (event.type === REVOKING_EVENT) tier = "free";
+      else if (!isTransfer) {
+        // CANCELLATION, BILLING_ISSUE, TEST etc. — acknowledge so RevenueCat
+        // doesn't retry, but change nothing.
         logger.info(`revenueCatWebhook: no tier change for ${event.type}`);
         res.status(200).send("OK");
         return;
       }
 
       try {
-        await admin.firestore().collection("users").doc(uid).set(
-            {
-              consumerTier: tier,
-              // Audit trail — makes billing disputes debuggable.
-              consumerTierUpdatedAt:
-                admin.firestore.FieldValue.serverTimestamp(),
-              consumerTierSource: `revenuecat:${event.type}`,
-            },
-            {merge: true},
-        );
-        logger.info(`revenueCatWebhook: ${uid} → ${tier} (${event.type})`);
+        const db = admin.firestore();
+        const result = isTransfer ?
+          await applyTransfer(db, event) :
+          await applyTier(db, uid, tier, event);
+        logger.info(`revenueCatWebhook: ${event.type}: ${result}`, {uid});
         res.status(200).send("OK");
       } catch (error) {
       // 500 makes RevenueCat retry with backoff, which is what we want
       // for a transient Firestore failure — the entitlement must not be
       // silently lost.
-        logger.error(`revenueCatWebhook: failed writing ${uid}`, error);
+        logger.error(`revenueCatWebhook: failed on ${event.type}`, error);
         res.status(500).send("Write failed");
       }
     },

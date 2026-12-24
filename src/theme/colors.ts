@@ -103,6 +103,9 @@ export const darkColors: ThemeColors = {
   buttonGradient: ['#EF1746', '#EF1746'],
 };
 
+/** Brand orange to brand pink: "lit tonight" on the memory map, in both themes. Black labels on it. */
+export const LIT_GRADIENT = ['#F37110', '#EF1746'] as const;
+
 /** Darkest neutral (dark background). Scrims over photos and modals use it in BOTH themes. */
 const INK = '#000000';
 

@@ -7,6 +7,8 @@ import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import Animated, { FadeIn, ZoomIn } from 'react-native-reanimated';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 import ChipSelect from '../components/form/ChipSelect';
 import { useAuth } from '../context/AuthContext';
@@ -16,7 +18,7 @@ import { snapshotOf } from '../services/friendService';
 import { VISIBILITY_OPTIONS, discardPost, newMemoryId, postMemory, type Visibility } from '../services/memoryService';
 import { visitsTonight, type VisitTonight } from '../services/visitService';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-import { inkScrim, type ThemeColors } from '../theme/colors';
+import { LIT_GRADIENT, inkScrim, type ThemeColors } from '../theme/colors';
 import { describeFirebaseError } from '../utils/firebaseErrors';
 import type { People } from '../utils/wrappedPhotos';
 
@@ -154,11 +156,16 @@ export default function CaptureScreen({ navigation, route }: Props) {
   if (backUri && frontUri) {
     return (
       <ScrollView style={styles.review} contentContainerStyle={{ padding: 20, paddingTop: insets.top + 12, paddingBottom: insets.bottom + 24 }}>
-        <View style={styles.preview}>
-          <Image source={{ uri: backUri }} style={StyleSheet.absoluteFill} resizeMode="cover" accessibilityLabel="Your back camera photo" />
-          <Image source={{ uri: frontUri }} style={styles.inset} accessibilityLabel="Your front camera photo" />
-        </View>
-        <Text style={styles.venue}>{visit?.venueName}</Text>
+        <Animated.View entering={ZoomIn.springify().damping(15)}>
+          <LinearGradient colors={LIT_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.frame}>
+            <View style={styles.preview}>
+              <Image source={{ uri: backUri }} style={StyleSheet.absoluteFill} resizeMode="cover" accessibilityLabel="Your back camera photo" />
+              <Image source={{ uri: frontUri }} style={styles.inset} accessibilityLabel="Your front camera photo" />
+              <LinearGradient colors={['transparent', inkScrim(0.85)]} style={styles.previewShade} />
+              <Text style={styles.previewVenue} numberOfLines={2}>{visit?.venueName}</Text>
+            </View>
+          </LinearGradient>
+        </Animated.View>
         <ChipSelect label="Who's in it?" options={PEOPLE_OPTIONS} selected={people} onToggle={(v) => !posting && setPeople(v as People)} />
         <ChipSelect
           label="Who can see it?"
@@ -173,6 +180,7 @@ export default function CaptureScreen({ navigation, route }: Props) {
           disabled={!people || posting}
           accessibilityRole="button"
         >
+          <LinearGradient colors={LIT_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
           {posting ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.primaryText}>{people ? 'Post' : "Pick who's in it to post"}</Text>}
         </Pressable>
         <Pressable style={styles.secondary} onPress={cancel} disabled={posting} accessibilityRole="button">
@@ -218,15 +226,29 @@ export default function CaptureScreen({ navigation, route }: Props) {
         <Pressable onPress={cancel} hitSlop={12} accessibilityRole="button" accessibilityLabel="Cancel">
           <Ionicons name="close" size={30} color="#FFFFFF" />
         </Pressable>
-        <Text style={styles.step}>{backUri ? 'Now you. One shot, no retakes.' : `${visit?.venueName ?? ''}: the scene first`}</Text>
+        <View style={styles.guide}>
+          <View style={styles.steps}>
+            <View style={[styles.stepBar, styles.stepOn]} />
+            <View style={[styles.stepBar, !!backUri && styles.stepOn]} />
+          </View>
+          <Text style={styles.step}>{backUri ? 'Now you' : 'The scene first'}</Text>
+          <Text style={styles.stepHint} numberOfLines={1}>{backUri ? 'One shot, no retakes.' : visit?.venueName ?? ''}</Text>
+        </View>
+        {backUri ? <Animated.Image entering={ZoomIn.springify().damping(14)} source={{ uri: backUri }} style={styles.shot} accessibilityLabel="Your first photo" /> : null}
       </View>
+      {/* The shutter blink. */}
+      {shooting ? <Animated.View entering={FadeIn.duration(90)} style={[StyleSheet.absoluteFill, styles.blink]} pointerEvents="none" /> : null}
       <Pressable
-        style={[styles.shutter, { bottom: insets.bottom + 36 }, (!ready || shooting) && styles.dim]}
+        style={({ pressed }) => [styles.shutter, { bottom: insets.bottom + 36 }, pressed && styles.shutterPressed, (!ready || shooting) && styles.dim]}
         onPress={shoot}
         disabled={!ready || shooting}
         accessibilityRole="button"
         accessibilityLabel={backUri ? 'Take the front photo' : 'Take the back photo'}
-      />
+      >
+        <LinearGradient colors={LIT_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.shutterRing}>
+          <View style={styles.shutterCore} />
+        </LinearGradient>
+      </Pressable>
     </View>
   );
 }
@@ -234,36 +256,30 @@ export default function CaptureScreen({ navigation, route }: Props) {
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     camera: { flex: 1, backgroundColor: '#000000' },
-    top: { position: 'absolute', left: 16, right: 16, flexDirection: 'row', alignItems: 'center', gap: 12 },
-    step: {
-      flexShrink: 1,
-      color: '#FFFFFF',
-      fontSize: 15,
-      fontWeight: '700',
-      backgroundColor: inkScrim(0.55),
-      borderRadius: 12,
-      overflow: 'hidden',
-      paddingHorizontal: 12,
-      paddingVertical: 6,
-    },
-    shutter: {
-      position: 'absolute',
-      alignSelf: 'center',
-      width: 76,
-      height: 76,
-      borderRadius: 38,
-      borderWidth: 6,
-      borderColor: '#FFFFFF',
-      backgroundColor: 'rgba(255, 255, 255, 0.3)',
-    },
+    top: { position: 'absolute', left: 16, right: 16, flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+    guide: { flexShrink: 1, minWidth: 190, backgroundColor: inkScrim(0.6), borderRadius: 18, paddingHorizontal: 15, paddingVertical: 12 },
+    steps: { flexDirection: 'row', gap: 5, marginBottom: 9 },
+    stepBar: { flex: 1, height: 4, borderRadius: 2, backgroundColor: 'rgba(255, 255, 255, 0.35)' },
+    stepOn: { backgroundColor: LIT_GRADIENT[0] },
+    step: { color: '#FFFFFF', fontSize: 20, fontWeight: '900' },
+    stepHint: { color: '#D9D9D9', fontSize: 14, fontWeight: '600', marginTop: 2 },
+    shot: { marginLeft: 'auto', width: 66, height: 88, borderRadius: 12, borderWidth: 2, borderColor: '#FFFFFF', transform: [{ rotate: '5deg' }] },
+    blink: { backgroundColor: '#000000' },
+    shutter: { position: 'absolute', alignSelf: 'center' },
+    shutterPressed: { transform: [{ scale: 0.92 }] },
+    shutterRing: { width: 92, height: 92, borderRadius: 46, padding: 7 },
+    shutterCore: { flex: 1, borderRadius: 39, borderWidth: 4, borderColor: '#000000', backgroundColor: '#FFFFFF' },
     review: { flex: 1, backgroundColor: colors.background },
     center: { alignItems: 'center', justifyContent: 'center', padding: 28 },
     centerText: { textAlign: 'center' },
-    preview: { width: '100%', aspectRatio: 3 / 4, borderRadius: 20, overflow: 'hidden', backgroundColor: colors.surface },
-    inset: { position: 'absolute', top: 12, left: 12, width: '30%', aspectRatio: 3 / 4, borderRadius: 12, borderWidth: 2, borderColor: '#000000' },
+    frame: { borderRadius: 26, padding: 4, marginBottom: 20 },
+    preview: { width: '100%', aspectRatio: 3 / 4, borderRadius: 22, overflow: 'hidden', backgroundColor: colors.surface },
+    inset: { position: 'absolute', top: 12, left: 12, width: '30%', aspectRatio: 3 / 4, borderRadius: 14, borderWidth: 3, borderColor: '#FFFFFF' },
+    previewShade: { ...StyleSheet.absoluteFillObject, top: '65%' },
+    previewVenue: { position: 'absolute', left: 16, right: 16, bottom: 14, color: '#FFFFFF', fontSize: 26, fontWeight: '900' },
     venue: { color: colors.text, fontSize: 20, fontWeight: '800', marginVertical: 14 },
     hint: { color: colors.textMuted, fontSize: 14, lineHeight: 20, marginBottom: 18 },
-    primary: { backgroundColor: colors.primary, borderRadius: 14, paddingVertical: 14, paddingHorizontal: 24, alignItems: 'center' },
+    primary: { backgroundColor: colors.primary, borderRadius: 999, overflow: 'hidden', paddingVertical: 17, paddingHorizontal: 24, alignItems: 'center' },
     primaryText: { color: colors.onPrimary, fontSize: 16, fontWeight: '800' },
     secondary: { paddingVertical: 14, alignItems: 'center', marginTop: 6 },
     secondaryText: { color: colors.textMuted, fontSize: 15, fontWeight: '600' },

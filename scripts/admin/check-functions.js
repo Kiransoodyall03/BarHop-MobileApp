@@ -278,7 +278,9 @@ const place = {
 async function checkSocialPushes() {
   const admin = {};
   Module._load = (request, ...rest) => (request === 'firebase-admin' ? admin : stubs[request] ?? realLoad(request, ...rest));
+  for (const f of ['socialPushes.js', 'countReports.js']) delete require.cache[path.join(fns, f)]; // loaded above with an empty admin
   const { triggers, _pure: sp } = require(path.join(fns, 'socialPushes.js'));
+  const { countReports } = require(path.join(fns, 'countReports.js'));
   Module._load = realLoad;
 
   const pending = { users: ['a', 'b'], status: 'pending', requestedBy: 'b', profiles: { b: { displayName: ' Bo\nBo ' } } };
@@ -312,6 +314,7 @@ async function checkSocialPushes() {
     'memories/m1': { ownerId: 'a', ownerName: 'Ann', nightKey: 'n', visibility: 'friends', venueName: 'Secret Bar' },
     'friendships/a_b': { users: ['a', 'b'], status: 'accepted' }, 'friendships/a_c': { users: ['a', 'c'], status: 'accepted' },
     'friendships/a_d': { users: ['a', 'd'], status: 'pending' },
+    'squads/s1': { members: ['a', 'b', 'c', 'd'] }, 'users/d': { expoPushToken: 'D', blockedUids: ['a'] },
   };
   const ref = (p) => ({ path: p, get: async () => ({ id: p.split('/')[1], data: () => data[p] }) });
   const where = (name, tests) => ({
@@ -341,15 +344,114 @@ async function checkSocialPushes() {
     await like();
     await like(); // liked again after an unlike
     assert.deepStrictEqual(sent.slice(1).map((m) => [m.to, m.data.memoryId]), [['A', 'm1']]);
+
+    // Squad chat: everyone but the sender and whoever blocked them.
+    const chat = (m) => triggers.pushChat({ params: { squadId: 's1', id: 'x' }, data: { data: () => ({ senderId: 'a', senderName: 'Ann', text: '', ...m }) } });
+    await chat({ text: ' hi ' });
+    assert.deepStrictEqual(sent.slice(2).map((m) => [m.to, m.title, m.body, m.data]), ['B', 'C'].map((t) => [t, 'Ann', 'hi', { type: 'squad-chat', squadId: 's1' }]));
+    assert.deepStrictEqual([{ kind: 'sticker' }, { kind: 'gif' }, { venueName: 'Bar' }, { venueName: 'Bar', text: 'here?' }].map((m) => sp.chatPush(m, 's').body),
+      ['sent a sticker', 'sent a GIF', '📍 Bar', '📍 Bar — here?']);
+
+    // The sender's old app already told b, whose token it could read; c is on the new app.
+    sent.length = 2;
+    data['squads/s1'].memberPushTokens = { a: 'A', b: 'B' };
+    await chat({ text: 'hi' });
+    data['squads/s1'].memberPushTokens = { b: 'B' }; // the sender updated
+    await chat({ text: 'hi' });
+    assert.deepStrictEqual(sent.slice(2).map((m) => m.to), ['C', 'B', 'C']);
+
+    // Friend matches: only a new like, only accepted friends who like the same place, never the place's name.
+    sent.length = 2;
+    const swipe = (before, after) => triggers.pushMatch({ params: { uid: 'a' }, data: { before: { data: () => before }, after: { data: () => after } } });
+    Object.assign(data, { 'userLikes/b': { venueIds: ['v1'] }, 'userLikes/c': { venueIds: ['v2'] }, 'userLikes/d': { venueIds: ['v1'] } });
+    data['friendships/a_b'].profiles = { a: { displayName: 'Ann' } };
+    await swipe(undefined, { venueIds: ['v1'] });
+    assert.deepStrictEqual(sent.slice(2).map((m) => [m.to, m.body, m.data.type]), [['B', 'You and Ann like the same place. Tap to see it.', 'friend-match']]);
+    await swipe({ venueIds: ['v1'] }, { venueIds: ['v1'], nameInChips: true }); // no new like
+    await swipe({ venueIds: ['v1', 'v2'] }, { venueIds: ['v2'] }); // a rewind
+    await swipe({ venueIds: ['v1'] }, undefined); // sharing switched off
+    data['friendships/a_b'].profiles = { a: { expoPushToken: 'A' }, b: { expoPushToken: 'B' } };
+    await swipe({ venueIds: [] }, { venueIds: ['v1'] }); // the old app told b itself
+    assert.strictEqual(sent.length, 3);
+    sent.length = 2; // the checks below count from here
+
     data['memories/m1'].likeCount = 5;
     await like();
     assert.strictEqual(sent.length, 3);
+
+    // The admin hears about the first report only; the third hides the photo.
+    let reports = 0;
+    const db = admin.firestore();
+    admin.firestore = () => ({ ...db, collection: (name) => (name === 'reports'
+      ? { where: () => ({ count: () => ({ get: async () => ({ data: () => ({ count: reports }) }) }) }) }
+      : { doc: (id) => ({ get: async () => ({ exists: `${name}/${id}` in data, data: () => data[`${name}/${id}`] }), update: async (v) => Object.assign(data[`${name}/${id}`], v) }) }) });
+    admin.auth = () => ({ getUserByEmail: async () => ({ uid: 'a' }) });
+    const report = (memoryId) => (reports += 1, countReports({ data: { data: () => ({ memoryId }) } }));
+    await report('m1');
+    await report('m1');
+    assert.deepStrictEqual(sent.slice(3).map((m) => [m.to, m.data.type]), [['A', 'report']]);
+    assert.ok(!data['memories/m1'].hidden);
+    await report('m1');
+    assert.strictEqual(data['memories/m1'].hidden, true);
+    admin.auth = () => ({ getUserByEmail: async () => { throw new Error('no such user'); } });
+    reports = 0;
+    await report('chat~s~m'); // no admin account: nothing breaks
+    assert.strictEqual(sent.length, 4);
   } finally {
     globalThis.fetch = realFetch;
   }
 }
 
-checkSocialPushes().then(
+// ── getPlanRoute: who may ask, how often, and what goes to Google ────────────
+async function checkPlanRoute() {
+  const saved = {};
+  const store = () => ({
+    doc: (p) => p,
+    runTransaction: (fn) => fn({ get: async (p) => ({ data: () => saved[p] }), set: (p, v) => { saved[p] = v; } }),
+  });
+  stubs['firebase-admin'].firestore = store;
+  Module._load = (request, ...rest) => stubs[request] ?? realLoad(request, ...rest);
+  const { getPlanRoute } = require(path.join(fns, 'getPlanRoute.js'));
+  Module._load = realLoad;
+
+  const sent = [];
+  let reply = { routes: [{ polyline: { encodedPolyline: 'abc' }, legs: [{ duration: '165s' }, { duration: '60s' }] }] };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    sent.push(JSON.parse(init.body));
+    return { ok: true, json: async () => reply };
+  };
+  const stop = (latitude) => ({ latitude, longitude: 28 });
+  const ask = (data, uid = 'a') => getPlanRoute({ auth: uid ? { uid } : undefined, data });
+  try {
+    await assert.rejects(ask({ stops: [stop(1), stop(2)] }, null)); // signed out
+    for (const stops of [undefined, [stop(1)], Array(13).fill(stop(1)), [stop(1), stop(91)], [stop(1), { latitude: '2', longitude: 28 }]]) {
+      await assert.rejects(ask({ stops }));
+    }
+    assert.strictEqual(sent.length, 0); // none of those cost a call
+
+    assert.deepStrictEqual(await ask({ stops: [stop(1), stop(2), stop(3)] }), { line: 'abc', legSeconds: [165, 60] });
+    assert.strictEqual(sent[0].intermediates.length, 1);
+    assert.strictEqual(sent[0].routingPreference, 'TRAFFIC_UNAWARE');
+    await ask({ stops: [stop(1), stop(2)], walk: true });
+    assert.strictEqual(sent[1].travelMode, 'WALK');
+    assert.ok(!('routingPreference' in sent[1])); // Google refuses it on a walk
+
+    reply = {};
+    await assert.rejects(ask({ stops: [stop(1), stop(2)] })); // no route found
+    saved['users/a/limits/routes'].count = 60;
+    await assert.rejects(ask({ stops: [stop(1), stop(2)] })); // used up today
+    assert.strictEqual(sent.length, 3);
+    saved['users/a/limits/routes'].day = '2000-01-01';
+    reply = { routes: [{ polyline: { encodedPolyline: 'abc' } }] };
+    await ask({ stops: [stop(1), stop(2)] }); // a new day starts again
+    assert.strictEqual(saved['users/a/limits/routes'].count, 1);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+checkSocialPushes().then(checkPlanRoute).then(
   () => console.log('check-functions: all assertions passed'),
   (error) => {
     console.error(error);

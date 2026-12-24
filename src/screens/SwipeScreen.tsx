@@ -278,7 +278,7 @@ export default function SwipeScreen() {
         // not re-notify friends who were already told.
         if (shareable && direction === 'right' && !announcedLikesRef.current.has(venue.id)) {
           announcedLikesRef.current.add(venue.id);
-          const matchedFriends = announceLike(venue.id, venue.name);
+          const matchedFriends = announceLike(venue.id);
           if (matchedFriends.length > 0) {
             setFriendMatchCount(matchedFriends.length + 1);
             setMatchVenue(venue);
@@ -542,7 +542,7 @@ export default function SwipeScreen() {
                 ? // Nobody in the squad has a stored location, so there are no
                   // districts to draw venues from — distinct from having seen
                   // them all, and fixable by the user.
-                  'Turn on location (Profile → Location) so BarHop can find spots near your squad.'
+                  'Turn on location (Profile → Account Settings → Location) so BarHop can find spots near your squad.'
                 : isInSquad
                   ? 'Your squad has seen every spot in town. Fingers crossed a match landed.'
                   : "You've seen every spot in town. Check back soon — new venues join BarHop all the time."}

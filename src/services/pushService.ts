@@ -7,11 +7,8 @@ import { DWELL_MS } from '../utils/visits';
 import { weekendNudgeTimes } from '../utils/notifications';
 import { updateProfile } from './profileService';
 
-// Expo's hosted push gateway. Used directly from the client: this app has no
-// deployable Cloud Functions of its own (cloud-functions/ is a staging folder
-// for the Creator webapp repo), so a server-side sender would be a cross-repo
-// change. See the note on sendMatchNotification below.
-const EXPO_PUSH_ENDPOINT = 'https://exp.host/--/api/v2/push/send';
+// This phone never sends a push: that needs the other person's token, and whoever
+// holds one can fake BarHop alerts. The server sends them (cloud-functions/socialPushes.js).
 
 // The squad chat on screen: its own messages don't need a banner over it.
 let openChat: string | null = null;
@@ -84,67 +81,6 @@ export async function registerForPushNotifications(uid: string): Promise<string 
   } catch (error) {
     console.warn('[pushService] push registration failed:', error);
     return null;
-  }
-}
-
-/**
- * Notifies a friend that they just matched with this user.
- *
- * ⚠️ Sent CLIENT-side. A determined client holding a friend's token could spam
- * them — tokens are only ever exposed to accepted friends, and removing the
- * friendship revokes access, so the blast radius is bounded. The hardened
- * version is a Firestore-triggered sender in the Creator webapp repo; this is
- * deliberately the launch-scope tradeoff, not the end state.
- *
- * Fire-and-forget: a failed notification must never surface as a swipe error.
- */
-export async function sendMatchNotification(
-  toToken: string | null | undefined,
-  fromName: string,
-  venueName: string
-): Promise<void> {
-  if (!toToken) return;
-  try {
-    await fetch(EXPO_PUSH_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        to: toToken,
-        title: "It's a match! 🍻",
-        body: `You and ${fromName} both liked ${venueName}.`,
-        channelId: 'matches',
-        data: { type: 'friend-match' },
-      }),
-    });
-  } catch (error) {
-    console.warn('[pushService] match notification failed:', error);
-  }
-}
-
-/** Best effort, never throws: one Expo push per squad-mate for a new chat message. */
-export async function sendSquadChatNotification(
-  toTokens: string[],
-  fromName: string,
-  body: string,
-  squadId: string
-): Promise<void> {
-  if (toTokens.length === 0) return;
-  try {
-    await fetch(EXPO_PUSH_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(
-        toTokens.map((to) => ({
-          to,
-          title: fromName,
-          body,
-          channelId: 'chat',
-          data: { type: 'squad-chat', squadId },
-        }))
-      ),
-    });
-  } catch (error) {
-    console.warn('[pushService] chat notification failed:', error);
   }
 }
 

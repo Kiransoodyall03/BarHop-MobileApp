@@ -7,14 +7,12 @@ import {
   query,
   serverTimestamp,
   setDoc,
-  updateDoc,
   doc,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { confirmed } from './memoryService';
-import { sendSquadChatNotification } from './pushService';
-import type { Squad, SquadMessage } from '../types';
+import type { SquadMessage } from '../types';
 
 export const MAX_MESSAGE_LENGTH = 500; // mirrored in firestore.rules
 const PAGE_SIZE = 100;
@@ -46,9 +44,9 @@ export function listenToMessages(
 /** Sticker/GIF/bubble fields; the server rejects Pro ones from free senders. */
 export type MessageExtras = Pick<SquadMessage, 'kind' | 'sticker' | 'gifUrl' | 'gifW' | 'gifH' | 'bubble'>;
 
+/** The server notifies the squad (cloud-functions/socialPushes.js, pushChat). */
 export async function sendMessage(
   squadId: string,
-  squad: Squad,
   senderId: string,
   senderName: string,
   text: string,
@@ -69,19 +67,6 @@ export async function sendMessage(
     ...defined,
     createdAt: serverTimestamp(),
   });
-  const tokens = squad.members
-    .filter((uid) => uid !== senderId)
-    .map((uid) => squad.memberPushTokens?.[uid])
-    .filter((t): t is string => !!t);
-  const body =
-    kind === 'sticker'
-      ? 'sent a sticker'
-      : kind === 'gif'
-        ? 'sent a GIF'
-        : venue
-          ? `📍 ${venue.name}${trimmed ? ` — ${trimmed}` : ''}`
-          : trimmed;
-  void sendSquadChatNotification(tokens, senderName, body, squadId);
 }
 
 /**
@@ -94,15 +79,4 @@ export async function reportMessage(squadId: string, message: SquadMessage, uid:
   const content = message.text || message.gifUrl || message.sticker || message.venueName || '';
   const reason = Array.from(`Chat message from ${message.senderId}: ${content}`).slice(0, 200).join('');
   await confirmed(setDoc(doc(db, 'reports', `${id}_${uid}`), { memoryId: id, reason, createdAt: serverTimestamp() }));
-}
-
-/** Keeps this member's push token on the squad doc current (own key only). */
-export async function syncSquadPushToken(
-  squadId: string,
-  squad: Squad,
-  userId: string,
-  token: string | null | undefined
-): Promise<void> {
-  if (!token || squad.memberPushTokens?.[userId] === token) return;
-  await updateDoc(doc(db, 'squads', squadId), { [`memberPushTokens.${userId}`]: token });
 }

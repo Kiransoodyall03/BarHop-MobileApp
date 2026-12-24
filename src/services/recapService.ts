@@ -217,7 +217,7 @@ export async function hideFromRecaps(uid: string, kind: 'venues' | 'nights', key
     .catch((e) => console.warn('[recapService] hide sync failed:', e));
 }
 
-/** Unhides one venue or night (Profile → Hidden from recaps). */
+/** Unhides one venue or night (Profile → Wrapped Settings). */
 export async function unhideFromRecaps(uid: string, kind: 'venues' | 'nights', key: string): Promise<void> {
   const hidden = await readHidden();
   hidden[kind] = hidden[kind].filter((k) => k !== key);

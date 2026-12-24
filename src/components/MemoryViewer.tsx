@@ -8,6 +8,7 @@ import { Image } from 'expo-image';
 import * as WebBrowser from 'expo-web-browser';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import Avatar from './Avatar';
 import ChipSelect from './form/ChipSelect';
 import { useFriends } from '../context/FriendsContext';
@@ -80,10 +81,14 @@ export default function MemoryViewer({ memory, uid, squadId, onClose, onShare }:
     }
   }
 
+  const pop = useSharedValue(1);
+  const heart = useAnimatedStyle(() => ({ transform: [{ scale: pop.value }] }));
+
   const toggleLike = () =>
     run(async () => {
       const next = !liked;
       setLikedState(next);
+      if (next) pop.value = withSequence(withTiming(1.25, { duration: 110 }), withSpring(1, { damping: 7, stiffness: 220 }));
       try {
         await setLiked(id, uid, next);
       } catch (error) {
@@ -138,8 +143,11 @@ export default function MemoryViewer({ memory, uid, squadId, onClose, onShare }:
 
   return (
     <View style={styles.root} accessibilityViewIsModal>
+      {/* The photo's own colours fill the screen behind it. */}
+      <Image source={{ uri: big }} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={40} transition={200} />
+      <View style={[StyleSheet.absoluteFill, styles.dusk]} />
       <View style={[styles.top, { paddingTop: insets.top + 10 }]}>
-        <Avatar photoURL={memory.ownerPhoto} initials={ownerName.slice(0, 1).toUpperCase()} seed={ownerId} size={36} />
+        <Avatar photoURL={memory.ownerPhoto} initials={ownerName.slice(0, 1).toUpperCase()} seed={ownerId} size={42} />
         <View style={styles.who}>
           <Text style={styles.name} numberOfLines={1}>{mine ? 'You' : ownerName}</Text>
           <Text style={styles.meta} numberOfLines={1}>
@@ -154,7 +162,7 @@ export default function MemoryViewer({ memory, uid, squadId, onClose, onShare }:
       </View>
 
       <View style={styles.photo}>
-        <Image source={{ uri: big }} style={StyleSheet.absoluteFill} contentFit="contain" accessibilityLabel={`Photo at ${memory.venueName}`} />
+        <Image source={{ uri: big }} style={StyleSheet.absoluteFill} contentFit="contain" transition={150} accessibilityLabel={`Photo at ${memory.venueName}`} />
         <Pressable style={styles.inset} onPress={() => setSwapped((s) => !s)} accessibilityRole="button" accessibilityLabel="Swap the two photos">
           <Image source={{ uri: small }} style={StyleSheet.absoluteFill} contentFit="cover" />
         </Pressable>
@@ -192,50 +200,60 @@ export default function MemoryViewer({ memory, uid, squadId, onClose, onShare }:
             </View>
           </>
         ) : (
-          <View style={styles.row}>
+          <>
             {likeable ? (
-              <Action
-                icon={liked ? 'heart' : 'heart-outline'}
-                label={String(memory.likeCount ?? 0)}
-                accessibilityLabel={`${liked ? 'Unlike' : 'Like'}, ${memory.likeCount ?? 0} likes`}
-                onPress={toggleLike}
-                disabled={busy || liked === null}
-                styles={styles}
-              />
+              <View style={[styles.row, styles.main]}>
+                <Animated.View style={heart}>
+                  <Action
+                    icon={liked ? 'heart' : 'heart-outline'}
+                    label={String(memory.likeCount ?? 0)}
+                    accessibilityLabel={`${liked ? 'Unlike' : 'Like'}, ${memory.likeCount ?? 0} likes`}
+                    onPress={toggleLike}
+                    disabled={busy || liked === null}
+                    kind={liked ? 'on' : 'big'}
+                    styles={styles}
+                  />
+                </Animated.View>
+                {!connected && iAmVerified && theyAreVerified ? (
+                  <Action icon="person-add-outline" label="Add friend" onPress={addFriend} disabled={busy} kind="big" styles={styles} />
+                ) : null}
+                {LIVE.verify && !connected && iAmVerified === false ? (
+                  <Action icon="shield-checkmark-outline" label="Verify to connect" onPress={verify} disabled={busy} kind="big" styles={styles} />
+                ) : null}
+              </View>
             ) : null}
-            {likeable && !connected && iAmVerified && theyAreVerified ? (
-              <Action icon="person-add-outline" label="Add friend" onPress={addFriend} disabled={busy} styles={styles} />
-            ) : null}
-            {LIVE.verify && likeable && !connected && iAmVerified === false ? (
-              <Action icon="shield-checkmark-outline" label="Verify to connect" onPress={verify} disabled={busy} styles={styles} />
-            ) : null}
-            <Action icon="flag-outline" label="Report" onPress={() => setReporting(true)} disabled={busy} styles={styles} />
-            <Action icon="ban-outline" label="Block" onPress={confirmBlock} disabled={busy} styles={styles} />
-          </View>
+            <View style={styles.row}>
+              <Action icon="flag-outline" label="Report" onPress={() => setReporting(true)} disabled={busy} kind="quiet" styles={styles} />
+              <Action icon="ban-outline" label="Block" onPress={confirmBlock} disabled={busy} kind="quiet" styles={styles} />
+            </View>
+          </>
         )}
       </ScrollView>
     </View>
   );
 }
 
-function Action({ icon, label, accessibilityLabel, onPress, disabled, styles }: {
+function Action({ icon, label, accessibilityLabel, onPress, disabled, kind, styles }: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
   label: string;
   accessibilityLabel?: string;
   onPress: () => void;
   disabled?: boolean;
+  kind?: 'big' | 'on' | 'quiet';
   styles: ReturnType<typeof createStyles>;
 }) {
+  const large = kind === 'big' || kind === 'on';
+  const ink = kind === 'on' ? '#000000' : '#FFFFFF';
   return (
     <Pressable
-      style={[styles.action, disabled && styles.dim]}
+      style={[styles.action, large && styles.big, kind === 'on' && styles.on, kind === 'quiet' && styles.quiet, disabled && styles.dim]}
       onPress={onPress}
       disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
     >
-      <Ionicons name={icon} size={20} color="#FFFFFF" />
-      <Text style={styles.actionText}>{label}</Text>
+      <Ionicons name={icon} size={large ? 25 : kind === 'quiet' ? 16 : 20} color={ink} />
+      <Text style={[styles.actionText, { color: ink }, large && styles.bigText]}>{label}</Text>
     </Pressable>
   );
 }
@@ -244,9 +262,10 @@ function Action({ icon, label, accessibilityLabel, onPress, disabled, styles }: 
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     root: { ...StyleSheet.absoluteFillObject, backgroundColor: '#000000' },
+    dusk: { backgroundColor: inkScrim(0.62) },
     top: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingBottom: 10 },
     who: { flex: 1 },
-    name: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
+    name: { color: '#FFFFFF', fontSize: 18, fontWeight: '800' },
     meta: { color: '#D9D9D9', fontSize: 13, marginTop: 2 },
     label: { color: '#D9D9D9', fontSize: 14, fontWeight: '600', marginBottom: 10 },
     photo: { flex: 1 },
@@ -254,15 +273,16 @@ const createStyles = (colors: ThemeColors) =>
       position: 'absolute',
       top: 12,
       left: 12,
-      width: 104,
-      height: 138,
-      borderRadius: 14,
-      borderWidth: 2,
+      width: 112,
+      height: 149,
+      borderRadius: 18,
+      borderWidth: 3,
+      transform: [{ rotate: '-4deg' }],
       borderColor: '#FFFFFF',
       overflow: 'hidden',
       backgroundColor: '#000000',
     },
-    actions: { flexGrow: 0, maxHeight: '45%', backgroundColor: inkScrim(0.6) },
+    actions: { flexGrow: 0, maxHeight: '45%', backgroundColor: inkScrim(0.45) },
     row: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
     action: {
       flexDirection: 'row',
@@ -275,6 +295,11 @@ const createStyles = (colors: ThemeColors) =>
       borderColor: '#555555',
       backgroundColor: '#262626',
     },
+    main: { marginBottom: 8 },
+    big: { minHeight: 54, paddingHorizontal: 20 },
+    bigText: { fontSize: 17, fontWeight: '900' },
+    on: { backgroundColor: colors.primary, borderColor: colors.primary },
+    quiet: { backgroundColor: 'transparent', borderColor: 'transparent', paddingHorizontal: 8 },
     actionText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
     reason: { paddingVertical: 13 },
     reasonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },

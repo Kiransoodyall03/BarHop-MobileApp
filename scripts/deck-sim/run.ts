@@ -12,6 +12,7 @@ import { SCENARIOS } from './scenarios';
 import { runNotificationCases } from './notifications-cases';
 import { runBlockedWordCases } from './blocked-words-cases';
 import { runVisitCases } from './visits-cases';
+import { runMemoryPinCases } from './memory-pins-cases';
 import { runWrappedPhotoCases } from './wrapped-photos-cases';
 
 const started = Date.now();
@@ -51,6 +52,7 @@ for (const [name, fn] of SCENARIOS) section(`scenario ${name}`, () => fn(env));
 section('records case tables', runRecordTables);
 section('controller sessions', () => runControllerSessions(world));
 section('visits', runVisitCases);
+section('memory pins', runMemoryPinCases);
 section('notifications', runNotificationCases);
 section('blocked words', runBlockedWordCases);
 section('wrapped photos', runWrappedPhotoCases);

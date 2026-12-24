@@ -70,8 +70,13 @@ async function emulatorRequest(method, urlPath, body) {
   if (!res.ok) throw new Error(`${method} ${urlPath}: ${res.status} ${await res.text()}`);
 }
 
+/** The emulator keeps accounts between runs, and the admin's email is fixed. */
+async function emulatorAuthReset() {
+  await fetch(`http://${AUTH}/emulator/v1/projects/${PROJECT_ID}/accounts`, { method: 'DELETE', headers: { Authorization: 'Bearer owner' } });
+}
+
 /** One signed-in client per user, each with its own app instance. */
-async function signedInClient(name) {
+async function signedInClient(name, email = `${name}-${Date.now()}@example.test`) {
   const app = initializeApp({ projectId: PROJECT_ID, apiKey: 'demo-key' }, name);
   const auth = getAuth(app);
   connectAuthEmulator(auth, `http://${AUTH}`, { disableWarnings: true });
@@ -80,7 +85,7 @@ async function signedInClient(name) {
   connectFirestoreEmulator(db, host, Number(port));
   const cred = await createUserWithEmailAndPassword(
     auth,
-    `${name}-${Date.now()}@example.test`,
+    email,
     `pw-${Math.random().toString(36).slice(2)}`
   );
   return { db, uid: cred.user.uid };
@@ -465,7 +470,25 @@ async function main() {
     const chatId = 'chat~squad1~msg1';
     await expect('report a chat message', true, () => report(stranger, `${chatId}_${stranger.uid}`, { memoryId: chatId, reason: 'x'.repeat(200) }));
     await expect('read a report', false, () => getDoc(doc(stranger.db, 'reports', `pub_${stranger.uid}`)));
-    await seed('memories/pub', { hidden: { booleanValue: true } }, '?updateMask.fieldPaths=hidden');
+    await expect('list reports', false, () => getDocs(collection(stranger.db, 'reports')));
+    await expect('clear a report', false, () => deleteDoc(doc(stranger.db, 'reports', `pub_${stranger.uid}`)));
+    await expect("hide someone else's photo", false, () => updateDoc(mem(stranger, 'pub'), { hidden: true }));
+    await expect('delete a chat message', false, () => deleteDoc(doc(host.db, 'squads', 'squad1', 'messages', 'msg1')));
+
+    // The admin console: review a report, hide or keep, then clear it.
+    await emulatorAuthReset();
+    const reviewer = await signedInClient('reviewer', 'kiransoodyall03@gmail.com');
+    await expect('admin lists reports', true, () => getDocs(collection(reviewer.db, 'reports')));
+    await expect('admin opens a photo by id', true, () => getDoc(mem(reviewer, 'fri')));
+    await expect('admin lists friends-only photos', false, () => getDocs(query(collection(reviewer.db, 'memories'), where('visibility', '==', 'friends'))));
+    await expect("admin edits anything else on a photo", false, () => updateDoc(mem(reviewer, 'pub'), { hidden: true, venueName: 'x' }));
+    await expect('admin hides a photo and clears its report', true, async () => {
+      const batch = writeBatch(reviewer.db);
+      batch.update(mem(reviewer, 'pub'), { hidden: true });
+      batch.delete(doc(reviewer.db, 'reports', `pub_${stranger.uid}`));
+      await batch.commit();
+    });
+    await expect('admin removes a chat message', true, () => deleteDoc(doc(reviewer.db, 'squads', 'squad1', 'messages', 'msg1')));
     await expect('stranger gets a hidden public photo', false, () => getDoc(mem(stranger, 'pub')));
     await expect('like a hidden photo', false, () => like(stranger, 'pub'));
     await expect('owner still gets their hidden photo', true, () => getDoc(mem(host, 'pub')));

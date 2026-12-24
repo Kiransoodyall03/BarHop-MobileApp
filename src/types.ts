@@ -525,7 +525,8 @@ export interface Squad {
   // useLiveLocationTracking). Absent/stale once they switch away or close
   // the app — there is no background tracking.
   memberLocations?: Record<string, StoredLocation>;
-  // uid → Expo push token, so squad chat can notify members (users/{uid} is owner-read-only).
+  // Written by app 1.3.0 and older only, and readable by the whole squad. Refuse it in
+  // firestore.rules once nobody runs 1.3.0: until then a refusal makes that app retry non-stop.
   memberPushTokens?: Record<string, string>;
   isActive: boolean;
   likes?: Record<string, string[]>; // venueId → uids who right-swiped
@@ -586,7 +587,7 @@ export function isVenueMatched(squad: Squad, venueId: string): boolean {
 export interface FriendProfileSnapshot {
   displayName: string;
   photoURL: string | null;
-  expoPushToken?: string | null;
+  expoPushToken?: string | null; // app 1.3.0 and older only: later versions remove their own
 }
 
 export type FriendshipStatus = 'pending' | 'accepted';

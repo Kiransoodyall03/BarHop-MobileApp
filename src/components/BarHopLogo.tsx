@@ -2,10 +2,8 @@ import React from 'react';
 import { Image, type ImageStyle, type StyleProp } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 
-// Two trimmed, transparent variants of the lockup in assets/icon.png. The store
-// icon itself can't be used in-app: it's fully opaque white with dark #033947
-// ink, so it renders as a white box on the auth gradient and its wordmark
-// disappears against the dark surfaces.
+// Two trimmed, transparent variants of the full logo. The app icon (assets/icon.png)
+// is only the glass and spill on a dark square, so it is not used here.
 //
 // Both files are the original artwork (restored 2026-12-01 to match the brand
 // theme): the spill runs from brand coral-pink to brand orange, the drink is

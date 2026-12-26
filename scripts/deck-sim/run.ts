@@ -14,6 +14,7 @@ import { runBlockedWordCases } from './blocked-words-cases';
 import { runVisitCases } from './visits-cases';
 import { runMemoryPinCases } from './memory-pins-cases';
 import { runWrappedPhotoCases } from './wrapped-photos-cases';
+import { runReachCases } from './reach-cases';
 
 const started = Date.now();
 const sections: { name: string; failures: number; checks: number; ms: number }[] = [];
@@ -56,6 +57,7 @@ section('memory pins', runMemoryPinCases);
 section('notifications', runNotificationCases);
 section('blocked words', runBlockedWordCases);
 section('wrapped photos', runWrappedPhotoCases);
+section('reach and squad match', runReachCases);
 
 const { checks, failures, notes } = results();
 for (const s of sections) {

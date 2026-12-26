@@ -3,6 +3,7 @@ import { Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { darkColors, inkScrim, type ThemeColors } from '../theme/colors';
+import FoursquareCredit from './FoursquareCredit';
 import type { VenueWithId } from '../types';
 
 interface MatchModalProps {
@@ -42,6 +43,7 @@ export default function MatchModal({ venue, memberCount, onDismiss }: MatchModal
                 📍 {venue.address}
               </Text>
             ) : null}
+            {venue?.autoCreated ? <FoursquareCredit /> : null}
           </View>
         </View>
 

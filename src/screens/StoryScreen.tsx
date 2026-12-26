@@ -14,6 +14,7 @@ import type { RootStackParamList } from '../navigation/AppNavigator';
 import ShareCard, { CARD_HEIGHT, CARD_THEMES, CARD_WIDTH, CardImage, colourwayFor, type ArtVariant, type CardThemeName, type Colourway } from '../components/ShareCard';
 import Avatar from '../components/Avatar';
 import ProUpsellModal from '../components/ProUpsellModal';
+import { purchasesSupported } from '../services/purchasesModule';
 import { useAuth } from '../context/AuthContext';
 import { useFriends } from '../context/FriendsContext';
 import { useConsumerSubscription } from '../hooks/useConsumerSubscription';
@@ -421,7 +422,7 @@ function wrappedSlides(w: WrappedDoc, top: CardPhoto | null, pages: PhotoPages, 
       ),
     });
   }
-  slides.push({
+  if (isPro || purchasesSupported) slides.push({
     key: 'deep',
     art: 'route',
     images: 0,
@@ -807,7 +808,7 @@ export default function StoryScreen({ navigation, route }: Props) {
       {slide ? (
         <View style={styles.bottomBar}>
           <View style={styles.side}>
-            <Pressable
+            {isPro || purchasesSupported ? <Pressable
               onPress={proOnly(() => {
                 setTheme(themeNames[(themeNames.indexOf(theme) + 1) % themeNames.length]);
                 setSettled((s) => ({ ...s, [slide.key]: 0 }));
@@ -815,7 +816,7 @@ export default function StoryScreen({ navigation, route }: Props) {
               hitSlop={8} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={`Change colours${isPro ? '' : ', Pro'}`}
             >
               <Ionicons name="color-palette-outline" size={22} color="#FFFFFF" />
-            </Pressable>
+            </Pressable> : null}
           </View>
           <Pressable
             onPress={slide.locked ? () => setUpsell(true) : share}

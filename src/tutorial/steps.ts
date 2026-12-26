@@ -10,6 +10,7 @@ import MatchDemo from './demos/MatchDemo';
 import ProDemo from './demos/ProDemo';
 import SquadLobbyDemo from './demos/SquadLobbyDemo';
 import SwipeDemo from './demos/SwipeDemo';
+import { purchasesSupported } from '../services/purchasesModule';
 
 // The tutorial's content. All copy lives here; edit freely.
 //
@@ -41,7 +42,7 @@ export interface TutorialStep {
   callouts: readonly Callout[];
 }
 
-export const STEPS: readonly TutorialStep[] = [
+const ALL_STEPS: readonly TutorialStep[] = [
   {
     id: 'swipe',
     section: 'swipe',
@@ -157,6 +158,9 @@ export const STEPS: readonly TutorialStep[] = [
     callouts: [],
   },
 ];
+
+// No Pro page where Pro can't be bought.
+export const STEPS = ALL_STEPS.filter((step) => step.section !== 'pro' || purchasesSupported);
 
 /** 1-based position of a step within its section, and that section's size. */
 export function positionInSection(index: number): { position: number; total: number } {

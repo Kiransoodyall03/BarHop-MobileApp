@@ -53,7 +53,7 @@ export function isStubVenueId(id: string): boolean {
 //
 // NOTE: this is the only staleness bound in the app. Nothing here reads the
 // snapshot's `expiresAt` — an expired L2 entry falls through to Firestore and
-// re-reads whatever is there, however old. If the refresh job stops (dead key,
+// re-reads whatever is there, however old (and is used itself if that read fails). If the refresh job stops (dead key,
 // out of Foursquare credits, deleted by an unscoped deploy) the deck keeps
 // serving the last snapshot indefinitely, with no signal to the user or to us.
 const L2_TTL_MS = 6 * 60 * 60 * 1000;
@@ -63,7 +63,7 @@ const SNAPSHOT_KEY = (districtId: string) => `barhop.districtVenues.v1.${distric
 const DIRECTORY_KEY = 'barhop.stubDirectory.v1';
 
 // Cap on the local stub directory (see rememberStubs) — bounds AsyncStorage.
-const DIRECTORY_LIMIT = 500;
+const DIRECTORY_LIMIT = 1000;
 
 interface Cached<T> {
   value: T;
@@ -96,12 +96,12 @@ export async function clearDistrictCache(): Promise<void> {
 // Every AsyncStorage touch is best-effort. The cache is an optimisation; if it
 // misbehaves we fall through to Firestore rather than failing the deck.
 
-async function readL2<T>(key: string): Promise<T | null> {
+async function readL2<T>(key: string, maxAgeMs = L2_TTL_MS): Promise<T | null> {
   try {
     const raw = await AsyncStorage.getItem(key);
     if (!raw) return null;
     const cached = JSON.parse(raw) as Cached<T>;
-    if (Date.now() - cached.storedAt > L2_TTL_MS) return null;
+    if (Date.now() - cached.storedAt > maxAgeMs) return null;
     return cached.value;
   } catch {
     return null;
@@ -115,6 +115,39 @@ async function writeL2<T>(key: string, value: T): Promise<void> {
   } catch {
     // Ignore — quota or serialisation problems must not break the deck.
   }
+}
+
+/** One shared-cache doc through L1, L2, then Firestore. Null when it doesn't exist. */
+async function readShared<T>(
+  memory: Map<string, T>,
+  key: string,
+  collectionName: string,
+  id: string
+): Promise<T | null> {
+  const l1 = memory.get(key);
+  if (l1) return l1;
+
+  const l2 = await readL2<T>(key);
+  if (l2) {
+    memory.set(key, l2);
+    return l2;
+  }
+
+  let snap;
+  try {
+    snap = await getDoc(doc(db, collectionName, id));
+  } catch (error) {
+    // An old list beats an empty deck. Left out of L1, so the next load tries the network again.
+    const expired = await readL2<T>(key, Infinity);
+    if (!expired) throw error;
+    console.warn(`[districtService] ${collectionName}/${id} read failed, using the saved copy:`, error);
+    return expired;
+  }
+  if (!snap.exists()) return null;
+  const value = snap.data() as T;
+  memory.set(key, value);
+  await writeL2(key, value);
+  return value;
 }
 
 // ── District resolution ──────────────────────────────────────────────────────
@@ -161,22 +194,8 @@ export async function fetchDistrictVenueIds(districtId: string): Promise<string[
 }
 
 /** districtIndex/current — one small doc listing every active district. */
-async function fetchDistrictIndex(): Promise<DistrictIndex | null> {
-  const l1 = memoryIndex.get(INDEX_KEY);
-  if (l1) return l1;
-
-  const l2 = await readL2<DistrictIndex>(INDEX_KEY);
-  if (l2) {
-    memoryIndex.set(INDEX_KEY, l2);
-    return l2;
-  }
-
-  const snap = await getDoc(doc(db, 'districtIndex', 'current'));
-  if (!snap.exists()) return null;
-  const index = snap.data() as DistrictIndex;
-  memoryIndex.set(INDEX_KEY, index);
-  await writeL2(INDEX_KEY, index);
-  return index;
+function fetchDistrictIndex(): Promise<DistrictIndex | null> {
+  return readShared(memoryIndex, INDEX_KEY, 'districtIndex', 'current');
 }
 
 // Radii are deliberately NOT district.radiusM: that value is the Foursquare
@@ -248,23 +267,8 @@ export async function nearestDistrict(
 
 // ── Snapshot fetch ───────────────────────────────────────────────────────────
 
-async function fetchSnapshot(districtId: string): Promise<DistrictSnapshot | null> {
-  const l1 = memorySnapshots.get(districtId);
-  if (l1) return l1;
-
-  const key = SNAPSHOT_KEY(districtId);
-  const l2 = await readL2<DistrictSnapshot>(key);
-  if (l2) {
-    memorySnapshots.set(districtId, l2);
-    return l2;
-  }
-
-  const snap = await getDoc(doc(db, 'districtVenues', districtId));
-  if (!snap.exists()) return null;
-  const snapshot = snap.data() as DistrictSnapshot;
-  memorySnapshots.set(districtId, snapshot);
-  await writeL2(key, snapshot);
-  return snapshot;
+function fetchSnapshot(districtId: string): Promise<DistrictSnapshot | null> {
+  return readShared(memorySnapshots, SNAPSHOT_KEY(districtId), 'districtVenues', districtId);
 }
 
 // ── Stub → VenueWithId ───────────────────────────────────────────────────────
@@ -412,13 +416,19 @@ export async function resolveDistrictIds(location: {
  * of every member's districts (stored on the squad doc) rather than from the
  * viewer's own location — members swiping different decks silently breaks
  * consensus matching. See fetchReachVenues in venueService.
+ *
+ * A district that fails to load is left out. Throws only when every one failed.
  */
 export async function fetchStubsForDistricts(districtIds: string[]): Promise<VenueWithId[]> {
   if (!districtIds.length) return [];
 
   // Each snapshot is L1/L2-cached, so aggregating a handful of districts costs
   // little. Fetch in parallel, preserving the caller's district order.
-  const snapshots = await Promise.all(districtIds.map((id) => fetchSnapshot(id)));
+  const loads = await Promise.allSettled(districtIds.map((id) => fetchSnapshot(id)));
+  const failed = loads.filter((r) => r.status === 'rejected');
+  if (failed.length === loads.length) throw failed[0].reason;
+  if (failed.length) console.warn(`[districtService] ${failed.length} districts failed to load:`, failed[0].reason);
+  const snapshots = loads.map((r) => (r.status === 'fulfilled' ? r.value : null));
 
   // Merge across districts, deduping on placeId: a venue near a district border
   // is caught by both adjacent Foursquare searches and lands in two snapshots.
@@ -462,7 +472,12 @@ async function rememberStubs(stubs: VenueWithId[]): Promise<void> {
   try {
     const raw = await AsyncStorage.getItem(DIRECTORY_KEY);
     const directory: Record<string, VenueWithId> = raw ? JSON.parse(raw) : {};
-    for (const stub of stubs) directory[stub.id] = stub;
+    // Rewriting a key keeps its old place, so delete it first. Stubs arrive nearest
+    // district first: written in reverse, the nearest end up newest and survive the trim.
+    for (const stub of [...stubs].reverse()) {
+      delete directory[stub.id];
+      directory[stub.id] = stub;
+    }
 
     // Trim oldest-first if we've drifted past the cap. Object key order is
     // insertion order for string keys, so slicing the front drops the

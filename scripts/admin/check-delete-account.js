@@ -39,7 +39,7 @@ const token = async (email) => {
     set(`squads/s2`, { hostId: U, members: [U, P], isActive: true, memberNames: { [P]: 'Pal', [U]: 'Me' }, memberPhotos: { [U]: 'p' }, memberPushTokens: { [U]: 't' }, memberLocations: { [U]: 1 } }), set(`squadPins/PIN1`, { hostId: U, squadId: 's2' }),
     set(`venues/ven1`, { ownerId: owner.localId }),
     set(`users/${biz.localId}`, { businessRole: 'Owner' }), // registered business, no venue yet
-    set('squads/s3', { hostId: P, members: [P], isActive: true }), // a squad they left
+    set('squads/s3', { hostId: P, members: [P], isActive: true, removedUids: [U] }), // a squad they were removed from
     set('squads/s3/messages/c', { senderId: U, senderName: 'Me', text: 'bye' }),
   ]);
   const bucket = admin.storage().bucket();
@@ -65,6 +65,7 @@ const token = async (email) => {
   const s2 = (await db.doc('squads/s2').get()).data();
   assert.ok(!JSON.stringify({ ...s2, hostId: null }).includes(U), 'host data left in their squad');
   assert.strictEqual((await db.doc('squads/s3/messages/c').get()).data().senderName, 'Deleted user');
+  assert.deepStrictEqual((await db.doc('squads/s3').get()).data().removedUids, []);
   assert.strictEqual(s2.isActive, false); assert.ok(!('memberLocations' in s2));
   assert.ok(!(await bucket.file(`memories/${U}/public/m1_back.jpg`).exists())[0] && !(await bucket.file(`avatars/${U}.jpg`).exists())[0] && (await bucket.file(`avatars/${P}.jpg`).exists())[0]);
   await assert.rejects(admin.auth().getUser(U));

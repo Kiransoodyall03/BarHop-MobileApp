@@ -12,6 +12,7 @@ import {
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { STICKER_PACKS } from '../chat/stickers';
+import { useConsumerSubscription } from '../hooks/useConsumerSubscription';
 import { fetchGifs, GIPHY_ENABLED, type Gif } from '../chat/giphy';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import type { ThemeColors } from '../theme/colors';
@@ -29,6 +30,7 @@ interface ChatTrayProps {
 export default function ChatTray({ canAllStickers, canGifs, onSticker, onGif, onLocked }: ChatTrayProps) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const { showPro } = useConsumerSubscription();
   const [tab, setTab] = useState<'stickers' | 'gifs'>('stickers');
   const [packId, setPackId] = useState(STICKER_PACKS[0].id);
   const pack = STICKER_PACKS.find((p) => p.id === packId) ?? STICKER_PACKS[0];
@@ -73,7 +75,7 @@ export default function ChatTray({ canAllStickers, canGifs, onSticker, onGif, on
         >
           <Text style={[styles.tabText, tab === 'stickers' && styles.tabTextActive]}>Stickers</Text>
         </Pressable>
-        {GIPHY_ENABLED && (
+        {GIPHY_ENABLED && (canGifs || showPro) && (
           <Pressable
             onPress={selectGifs}
             style={[styles.tab, tab === 'gifs' && styles.tabActive]}
@@ -90,7 +92,7 @@ export default function ChatTray({ canAllStickers, canGifs, onSticker, onGif, on
       {tab === 'stickers' ? (
         <>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.packs}>
-            {STICKER_PACKS.map((p) => {
+            {STICKER_PACKS.filter((p) => !p.pro || canAllStickers || showPro).map((p) => {
               const locked = p.pro && !canAllStickers;
               return (
                 <Pressable

@@ -8,9 +8,10 @@ import React, {
   useState,
   type PropsWithChildren,
 } from 'react';
-import { Linking } from 'react-native';
+import { Alert, Linking } from 'react-native';
 import type { Unsubscribe } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
+import { useSquad } from './SquadContext';
 import {
   acceptFriendRequest,
   addBlockedUid,
@@ -25,7 +26,8 @@ import {
 import { confirmed } from '../services/memoryService';
 import { nightTokenFrom, unlinkEverywhere } from '../services/nightLinkService';
 import { registerForPushNotifications } from '../services/pushService';
-import { clearSquadPushTokens } from '../services/squadService';
+import { clearSquadPushTokens, leaveSquad, removeSquadMember } from '../services/squadService';
+import { describeFirebaseError } from '../utils/firebaseErrors';
 import {
   friendUidOf,
   type FriendMatch,
@@ -56,7 +58,10 @@ interface FriendsContextValue {
   addFriendByCode: (code: string) => Promise<void>;
   /** From a public photo. The rules accept it only when both people are verified. */
   addFriendByUid: (friendUid: string) => Promise<void>;
-  /** Blocks someone, and ends any friendship, request or night link with them. */
+  /**
+   * Blocks someone, ends any friendship, request or night link with them, and removes
+   * them from squads I host. Offers to leave a squad we share that I don't host.
+   */
   block: (theirUid: string) => Promise<void>;
   accept: (pairId: string) => Promise<void>;
   remove: (pairId: string) => Promise<void>;
@@ -109,6 +114,7 @@ const FriendsContext = createContext<FriendsContextValue>(EMPTY);
 
 export function FriendsProvider({ children }: PropsWithChildren) {
   const { user, profile } = useAuth();
+  const { mySquads } = useSquad();
   const [friendships, setFriendships] = useState<FriendshipWithId[]>([]);
   const [loading, setLoading] = useState(true);
   // friendUid -> their shared likes. Rebuilt as listeners fire.
@@ -175,7 +181,8 @@ export function FriendsProvider({ children }: PropsWithChildren) {
   // stops this from looping against its own listener. A request I haven't
   // answered gets nothing: a stranger who asked learns nothing about me.
   useEffect(() => {
-    if (!user || !friendships.length) return;
+    // Until the profile loads, my name reads as "BarHop user" and would be copied to every friend.
+    if (!user || !profile || !friendships.length) return;
     const mine = snapshotOf(profile);
     const stale = friendships.filter((friendship) => {
       if (friendship.status !== 'accepted' && friendship.requestedBy !== user.uid) return false;
@@ -322,16 +329,35 @@ export function FriendsProvider({ children }: PropsWithChildren) {
     async (theirUid: string) => {
       if (!user) throw new Error('Not signed in');
       const friendship = friendships.find((f) => f.users.includes(theirUid));
+      const shared = mySquads.filter((s) => s.members.includes(theirUid));
       // Started together: waiting for the first offline would leave the friendship in place.
       await confirmed(
         Promise.all([
           addBlockedUid(user.uid, theirUid),
           friendship && removeFriendship(friendship.id),
           unlinkEverywhere(user.uid, theirUid),
+          ...shared.filter((s) => s.hostId === user.uid).map((s) => removeSquadMember(s.id, theirUid)),
         ])
       );
+
+      const joined = shared.filter((s) => s.hostId !== user.uid);
+      if (!joined.length) return;
+      const name = joined[0].memberNames?.[theirUid] ?? 'This person';
+      const which = `squad ${joined.map((s) => s.pin).join(' and ')}`;
+      Alert.alert(`Leave ${which} too?`, `${name} is still there with you, and can see your live location while your map is open.`, [
+        { text: 'Stay', style: 'cancel' },
+        {
+          text: 'Leave',
+          style: 'destructive',
+          onPress: () => {
+            confirmed(Promise.all(joined.map((s) => leaveSquad(s.id, user.uid, false)))).catch((e) =>
+              Alert.alert('Could not leave', describeFirebaseError(e, 'Try again from the Squad tab.'))
+            );
+          },
+        },
+      ]);
     },
-    [user, friendships]
+    [user, friendships, mySquads]
   );
 
   const accept = useCallback(

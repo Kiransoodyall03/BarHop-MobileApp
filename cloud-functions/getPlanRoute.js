@@ -36,14 +36,14 @@ const isPoint = (p) =>
 const waypoint = ({latitude, longitude}) => ({location: {latLng: {latitude, longitude}}});
 
 /** Counts this call; false once today's are used up. Deleted with the account, under users/{uid}. */
-async function takeOne(uid) {
+async function takeOne(uid, name, max) {
   const db = admin.firestore();
-  const ref = db.doc(`users/${uid}/limits/routes`);
+  const ref = db.doc(`users/${uid}/limits/${name}`);
   const day = new Date().toISOString().slice(0, 10);
   return db.runTransaction(async (tx) => {
     const last = (await tx.get(ref)).data();
     const count = last?.day === day ? last.count : 0;
-    if (count >= MAX_PER_DAY) return false;
+    if (count >= max) return false;
     tx.set(ref, {day, count: count + 1});
     return true;
   });
@@ -56,7 +56,7 @@ exports.getPlanRoute = onCall({secrets: [GOOGLE_ROUTES_API_KEY]}, async (request
   if (!Array.isArray(stops) || stops.length < 2 || stops.length > MAX_STOPS || !stops.every(isPoint)) {
     throw new HttpsError("invalid-argument", "Send 2 to 12 stops.");
   }
-  if (!(await takeOne(uid))) throw new HttpsError("resource-exhausted", "Too many routes today.");
+  if (!(await takeOne(uid, "routes", MAX_PER_DAY))) throw new HttpsError("resource-exhausted", "Too many routes today.");
 
   const points = stops.map(waypoint);
   let route;
@@ -90,3 +90,5 @@ exports.getPlanRoute = onCall({secrets: [GOOGLE_ROUTES_API_KEY]}, async (request
     legSeconds: (route.legs ?? []).map((leg) => parseInt(leg.duration, 10) || 0),
   };
 });
+
+exports.takeOne = takeOne; // index.js limits venue searches with it

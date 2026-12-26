@@ -13,6 +13,8 @@ interface ProUpsellModalProps {
   visible: boolean;
   title?: string;
   message?: string;
+  /** Shown instead of `message` when Pro can't be bought on this phone, so it must not mention Pro. */
+  limitMessage?: string;
   /** CTA copy — pass upgradeCtaLabel, which reads "Got it" for a Pro user at a Pro cap. */
   ctaLabel?: string;
   onClose: () => void;
@@ -31,6 +33,7 @@ export default function ProUpsellModal({
   visible,
   title = 'That’s a Pro feature',
   message = 'BarHop Pro unlocks unlimited planning, no ads, and more.',
+  limitMessage,
   ctaLabel = 'Upgrade to Pro',
   onClose,
   source,
@@ -39,13 +42,13 @@ export default function ProUpsellModal({
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { isPro } = useConsumerSubscription();
+  const { isPro, showPro } = useConsumerSubscription();
 
   function handleUpgradePress() {
     // Dismiss this modal — and any parent modal — BEFORE navigating, or the
     // still-mounted RN modal sits on top of the Paywall.
     onClose();
-    if (isPro) return; // at a Pro cap there is nothing left to buy
+    if (isPro || !showPro) return; // nothing to buy
     onDismissParent?.();
     navigation.navigate('Paywall', { source });
   }
@@ -55,8 +58,10 @@ export default function ProUpsellModal({
       <View style={styles.scrim}>
         <View style={styles.card}>
           <Text style={styles.emoji}>✨</Text>
-          <Text style={styles.title}>{title}</Text>
-          <Text style={styles.message}>{message}</Text>
+          <Text style={styles.title}>{showPro || limitMessage ? title : 'Not available'}</Text>
+          <Text style={styles.message}>
+            {showPro ? message : limitMessage ?? 'You can’t do that right now.'}
+          </Text>
 
           <Pressable
             style={({ pressed }) => [styles.upgradeButton, pressed && styles.dim]}
@@ -69,11 +74,11 @@ export default function ProUpsellModal({
               style={styles.upgradeInner}
             >
               <Ionicons name="sparkles" size={18} color={colors.onPrimary} />
-              <Text style={styles.upgradeText}>{ctaLabel}</Text>
+              <Text style={styles.upgradeText}>{showPro ? ctaLabel : 'Got it'}</Text>
             </LinearGradient>
           </Pressable>
 
-          {!isPro && (
+          {!isPro && showPro && (
             <Pressable style={styles.laterButton} onPress={onClose} hitSlop={8}>
               <Text style={styles.laterText}>Maybe later</Text>
             </Pressable>

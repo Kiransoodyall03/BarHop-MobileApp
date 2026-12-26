@@ -33,11 +33,12 @@ function isFresh(updatedAt: Venue['busynessUpdatedAt']): boolean {
  * be teased into paying for a reading that would turn out to be two days old.
  */
 export default function VibeCheckBadge({ venue }: { venue: Venue }) {
-  const { hasVibeCheck } = useConsumerSubscription();
+  const { hasVibeCheck, showPro } = useConsumerSubscription();
   const busyness = venue.currentBusyness;
   if (!busyness || !BUSYNESS_META[busyness]) return null;
   if (!isFresh(venue.busynessUpdatedAt)) return null;
 
+  if (!showPro) return null;
   if (!hasVibeCheck) {
     return (
       <View style={[styles.badge, styles.lockedBadge]}>

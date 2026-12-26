@@ -16,6 +16,7 @@ import Avatar from '../components/Avatar';
 import AddFriendModal from '../components/AddFriendModal';
 import { useAuth } from '../context/AuthContext';
 import { useFriends } from '../context/FriendsContext';
+import { reportPerson } from '../services/memoryService';
 import { updateProfile } from '../services/profileService';
 import { clearSharedLikes, setNameInChips } from '../services/friendService';
 import { markFriendNamingSeen } from '../components/notices/OneTimeNotices';
@@ -49,6 +50,7 @@ export default function FriendsScreen({ navigation }: Props) {
     matchesWith,
     accept,
     remove,
+    block,
     pendingInviteCode,
     clearPendingInvite,
   } = useFriends();
@@ -97,6 +99,41 @@ export default function FriendsScreen({ navigation }: Props) {
       },
     ]);
   }
+
+  function report(theirUid: string, name: string) {
+    if (!user) return;
+    reportPerson(theirUid, name, user.uid).then(
+      () => Alert.alert('Thanks for telling us', 'We review reported people. Block this person to stop hearing from them now.'),
+      (e) =>
+        // One report per person, so the rules refuse a second.
+        (e as { code?: string }).code === 'permission-denied'
+          ? Alert.alert("We couldn't add this report", 'You may have already reported this person.')
+          : Alert.alert('Could not send the report', describeFirebaseError(e, 'Try again in a moment.'))
+    );
+  }
+
+  const confirmBlock = (theirUid: string, name: string) =>
+    Alert.alert(
+      `Block ${name}?`,
+      "You won't see their messages or photos, and they can't send you friend requests. This also ends any friendship or night link, and removes them from squads you host.",
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Block',
+          style: 'destructive',
+          onPress: () => {
+            block(theirUid).catch((e) => Alert.alert('Could not block', describeFirebaseError(e, 'Try again in a moment.')));
+          },
+        },
+      ]
+    );
+
+  const openPersonMenu = (theirUid: string, name: string) =>
+    Alert.alert(name, undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Report person', onPress: () => report(theirUid, name) },
+      { text: 'Block', style: 'destructive', onPress: () => confirmBlock(theirUid, name) },
+    ]);
 
   async function handleToggleSharing() {
     if (!user) return;
@@ -197,6 +234,14 @@ export default function FriendsScreen({ navigation }: Props) {
                           <Pressable onPress={() => remove(friendship.id)} hitSlop={8}>
                             <Ionicons name="close" size={20} color={colors.textFaint} />
                           </Pressable>
+                          <Pressable
+                            onPress={() => openPersonMenu(otherUid, name)}
+                            hitSlop={8}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${name}, report or block`}
+                          >
+                            <Ionicons name="ellipsis-horizontal" size={20} color={colors.textMuted} />
+                          </Pressable>
                         </>
                       )}
                     </View>
@@ -224,37 +269,46 @@ export default function FriendsScreen({ navigation }: Props) {
                   const name = friendship.profiles?.[otherUid]?.displayName ?? 'BarHop user';
                   const matchCount = matchesWith(otherUid).length;
                   return (
-                    <Pressable
-                      key={friendship.id}
-                      style={styles.row}
-                      onPress={() =>
-                        navigation.navigate('FriendMatches', {
-                          friendUid: otherUid,
-                          friendName: name,
-                        })
-                      }
-                      onLongPress={() => handleRemove(friendship, name)}
-                    >
-                      <Avatar
-                        photoURL={friendship.profiles?.[otherUid]?.photoURL}
-                        initials={initialsFor(name)}
-                        seed={otherUid}
-                        size={44}
-                      />
-                      <View style={styles.rowBody}>
-                        <Text style={styles.name} numberOfLines={1}>
-                          {name}
-                        </Text>
-                        <Text style={styles.matchCount}>
-                          {!sharingOn
-                            ? 'Matching off'
-                            : matchCount > 0
-                              ? `${matchCount} match${matchCount === 1 ? '' : 'es'}`
-                              : 'No matches yet'}
-                        </Text>
-                      </View>
-                      <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
-                    </Pressable>
+                    <View key={friendship.id} style={styles.row}>
+                      <Pressable
+                        style={styles.friendTap}
+                        onPress={() =>
+                          navigation.navigate('FriendMatches', {
+                            friendUid: otherUid,
+                            friendName: name,
+                          })
+                        }
+                        onLongPress={() => handleRemove(friendship, name)}
+                      >
+                        <Avatar
+                          photoURL={friendship.profiles?.[otherUid]?.photoURL}
+                          initials={initialsFor(name)}
+                          seed={otherUid}
+                          size={44}
+                        />
+                        <View style={styles.rowBody}>
+                          <Text style={styles.name} numberOfLines={1}>
+                            {name}
+                          </Text>
+                          <Text style={styles.matchCount}>
+                            {!sharingOn
+                              ? 'Matching off'
+                              : matchCount > 0
+                                ? `${matchCount} match${matchCount === 1 ? '' : 'es'}`
+                                : 'No matches yet'}
+                          </Text>
+                        </View>
+                        <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
+                      </Pressable>
+                      <Pressable
+                        onPress={() => openPersonMenu(otherUid, name)}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${name}, report or block`}
+                      >
+                        <Ionicons name="ellipsis-horizontal" size={20} color={colors.textMuted} />
+                      </Pressable>
+                    </View>
                   );
                 })
               )}
@@ -374,6 +428,7 @@ const createStyles = (colors: ThemeColors) =>
       gap: 12,
       paddingVertical: 8,
     },
+    friendTap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
     rowBody: { flex: 1 },
     name: { color: colors.text, fontSize: 16, fontWeight: '600', flex: 1 },
     pendingName: { color: colors.textMuted, fontSize: 14, flex: 1 },

@@ -229,12 +229,17 @@ async function readItineraryEvents(db, from, to) {
     // stop kept from an earlier night counts again tonight; fine while
     // itineraries are one short plan per night, revisit if they become long-lived.
     for (const stop of Array.isArray(data.stops) ? data.stops : []) {
-      if (typeof stop?.venueId === "string" && stop.venueId) {
+      if (isVenueId(stop?.venueId)) {
         events.push({uid: owner, venueId: stop.venueId, placeId: null, ms});
       }
     }
   }
   return events;
+}
+
+/** Users write their own stops, and an id like "a/b" would crash every run when it becomes a path. */
+function isVenueId(id) {
+  return typeof id === "string" && /^(?!__)[A-Za-z0-9:_-]{1,128}$/.test(id);
 }
 
 /** Pages through `query` where `field` is in (from, to], oldest first. */
@@ -483,4 +488,4 @@ function toMs(value) {
 }
 
 // Pure helpers, exported for the offline self-check scripts/admin/check-functions.js.
-exports._pure = {bandScores, nightKeyOf, nightStartMs, isPeak, clampMinSwipers, shardOf};
+exports._pure = {bandScores, nightKeyOf, nightStartMs, isPeak, clampMinSwipers, shardOf, readItineraryEvents};

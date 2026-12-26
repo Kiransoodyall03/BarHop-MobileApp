@@ -8,6 +8,8 @@
 //   exports.deleteMyAccount = require("./deleteAccount").deleteMyAccount;
 //   firebase deploy --only functions:deleteMyAccount
 //
+// adminAction's deleteUser runs the same deleteUserData for requests that arrive by email.
+//
 // Safe to run twice: every step deletes what is still there, and the Auth user
 // goes last, so a failure halfway leaves the user able to try again.
 // shortcut: likes the user gave on other people's photos (memories/*/likes/{uid}),
@@ -22,15 +24,21 @@ const {FieldPath, FieldValue} = require("firebase-admin/firestore");
 exports.deleteMyAccount = onCall({timeoutSeconds: 300}, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Sign in first.");
+  if (!(await deleteUserData(uid))) {
+    throw new HttpsError("failed-precondition", "This is also a BarHop Creator business account. Contact support to delete it.");
+  }
+  return {deleted: true};
+});
+
+/** Deletes everything of one person; false, with nothing touched, for a business account. */
+async function deleteUserData(uid) {
   const db = admin.firestore();
 
   // The users doc is shared with the Creator webapp: never delete a business account
   // from the consumer app. An owner may be registered, or still paying, with no venue.
   const user = (await db.doc(`users/${uid}`).get()).data() || {};
   const owned = await db.collection("venues").where("ownerId", "==", uid).limit(1).get();
-  if (!owned.empty || user.businessRole || user.businessProfile || user.paystackCustomerCode) {
-    throw new HttpsError("failed-precondition", "This is also a BarHop Creator business account. Contact support to delete it.");
-  }
+  if (!owned.empty || user.businessRole || user.businessProfile || user.paystackCustomerCode) return false;
 
   const writer = db.bulkWriter();
   const del = (ref) => writer.delete(ref);
@@ -53,6 +61,9 @@ exports.deleteMyAccount = onCall({timeoutSeconds: 300}, async (request) => {
       [`memberNames.${uid}`]: gone, [`memberPhotos.${uid}`]: gone, [`memberPushTokens.${uid}`]: gone,
       ...(hosts ? {isActive: false, memberLocations: gone} : {[`memberLocations.${uid}`]: gone}),
     });
+  }
+  for (const s of await query(db.collection("squads").where("removedUids", "array-contains", uid))) {
+    writer.update(s.ref, {removedUids: FieldValue.arrayRemove(uid)});
   }
   for (const d of await query(db.collection("squadPins").where("hostId", "==", uid))) del(d.ref);
 
@@ -77,5 +88,7 @@ exports.deleteMyAccount = onCall({timeoutSeconds: 300}, async (request) => {
     if (e.code !== "auth/user-not-found") throw e;
   });
   logger.info("deleteMyAccount: deleted", {uid});
-  return {deleted: true};
-});
+  return true;
+}
+
+exports.deleteUserData = deleteUserData;

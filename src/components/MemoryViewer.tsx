@@ -125,7 +125,7 @@ export default function MemoryViewer({ memory, uid, squadId, onClose, onShare }:
     }, 'Could not send the report');
 
   function confirmBlock() {
-    Alert.alert(`Block ${ownerName}?`, "You won't see their photos, and they can't send you friend requests. This also ends any friendship or night link.", [
+    Alert.alert(`Block ${ownerName}?`, "You won't see their photos, and they can't send you friend requests. This also ends any friendship or night link, and removes them from squads you host.", [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Block', style: 'destructive', onPress: () => run(() => block(ownerId), 'Could not block') }, // the photo leaves the list, which closes this
     ]);

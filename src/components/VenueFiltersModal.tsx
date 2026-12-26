@@ -59,7 +59,7 @@ export default function VenueFiltersModal({
 }: VenueFiltersModalProps) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
-  const { hasAdvancedFilters, upgradeCtaLabel } = useConsumerSubscription();
+  const { hasAdvancedFilters, showPro, upgradeCtaLabel } = useConsumerSubscription();
 
   const [draft, setDraft] = useState<VenueFilters>(initialFilters);
   const [upsellVisible, setUpsellVisible] = useState(false);
@@ -151,47 +151,49 @@ export default function VenueFiltersModal({
               />
             </View>
 
-            {/* ── Pro sections ── */}
-            <View>
-              <View pointerEvents={interactive && !locked ? 'auto' : 'none'}>
-                <ChipSelect
-                  label="More vibes & music"
-                  options={PRO_GENRE_OPTIONS.map((g) => ({ value: g, label: g }))}
-                  selected={draft.genres}
-                  onToggle={toggleGenre}
-                />
-                <ChipSelect
-                  label="Dress Code"
-                  options={DRESS_CODE_OPTIONS}
-                  selected={draft.dressCode}
-                  onToggle={(value) =>
-                    setDraft((d) => ({ ...d, dressCode: d.dressCode === value ? null : value }))
-                  }
-                />
-                <ChipSelect
-                  label="Max Cover Charge"
-                  options={MAX_COVER_OPTIONS.map((o) => ({ value: String(o.value), label: o.label }))}
-                  selected={draft.maxCover != null ? String(draft.maxCover) : null}
-                  onToggle={(value) =>
-                    setDraft((d) => ({
-                      ...d,
-                      maxCover: d.maxCover === Number(value) ? null : Number(value),
-                    }))
-                  }
-                />
-              </View>
+            {/* ── Pro sections (squad members still see what their host set) ── */}
+            {(showPro || readOnly) && (
+              <View>
+                <View pointerEvents={interactive && !locked ? 'auto' : 'none'}>
+                  <ChipSelect
+                    label="More vibes & music"
+                    options={PRO_GENRE_OPTIONS.map((g) => ({ value: g, label: g }))}
+                    selected={draft.genres}
+                    onToggle={toggleGenre}
+                  />
+                  <ChipSelect
+                    label="Dress Code"
+                    options={DRESS_CODE_OPTIONS}
+                    selected={draft.dressCode}
+                    onToggle={(value) =>
+                      setDraft((d) => ({ ...d, dressCode: d.dressCode === value ? null : value }))
+                    }
+                  />
+                  <ChipSelect
+                    label="Max Cover Charge"
+                    options={MAX_COVER_OPTIONS.map((o) => ({ value: String(o.value), label: o.label }))}
+                    selected={draft.maxCover != null ? String(draft.maxCover) : null}
+                    onToggle={(value) =>
+                      setDraft((d) => ({
+                        ...d,
+                        maxCover: d.maxCover === Number(value) ? null : Number(value),
+                      }))
+                    }
+                  />
+                </View>
 
-              {locked && (
-                // Padlock overlay: the sections stay visible but every touch
-                // lands here and pitches Pro instead.
-                <Pressable style={styles.lockOverlay} onPress={() => setUpsellVisible(true)}>
-                  <View style={styles.lockPill}>
-                    <Ionicons name="lock-closed" size={15} color={colors.text} />
-                    <Text style={styles.lockPillText}>More filters — tap to unlock</Text>
-                  </View>
-                </Pressable>
-              )}
-            </View>
+                {locked && (
+                  // Padlock overlay: the sections stay visible but every touch
+                  // lands here and pitches Pro instead.
+                  <Pressable style={styles.lockOverlay} onPress={() => setUpsellVisible(true)}>
+                    <View style={styles.lockPill}>
+                      <Ionicons name="lock-closed" size={15} color={colors.text} />
+                      <Text style={styles.lockPillText}>More filters — tap to unlock</Text>
+                    </View>
+                  </Pressable>
+                )}
+              </View>
+            )}
           </ScrollView>
 
           {interactive && (

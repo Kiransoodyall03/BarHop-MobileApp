@@ -9,7 +9,12 @@
 
 import { useSyncExternalStore } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { getEntitlementSnapshot, subscribeToEntitlement } from '../services/purchasesModule';
+import { NATIVE_AD_UNIT_ID } from '../ads/adsModule';
+import {
+  getEntitlementSnapshot,
+  purchasesSupported,
+  subscribeToEntitlement,
+} from '../services/purchasesModule';
 import { isFuture } from '../utils/timestamps';
 import type { ConsumerTier } from '../types';
 
@@ -62,6 +67,8 @@ export function tierLabel(tier: ConsumerTier | undefined): string {
 export interface ConsumerSubscription extends TierLimits {
   tier: ConsumerTier;
   isPro: boolean;
+  /** False when Pro can't be bought on this phone: show no locks, upsells or paywall. */
+  showPro: boolean;
   // Pro feature flags
   showAds: boolean; // false for Pro — deck skips ad injection
   hasUnlimitedSwipes: boolean;
@@ -104,8 +111,11 @@ export function useConsumerSubscription(): ConsumerSubscription {
   return {
     tier,
     isPro,
-    showAds: !isPro,
-    hasUnlimitedSwipes: isPro,
+    showPro: isPro || purchasesSupported,
+    // No ad unit means every ad card would be a filler card.
+    showAds: !isPro && !!NATIVE_AD_UNIT_ID,
+    // The limit only makes sense when there is a way past it.
+    hasUnlimitedSwipes: isPro || !purchasesSupported,
     hasAdvancedFilters: isPro,
     canRewind: isPro,
     hasVibeCheck: isPro,
@@ -113,7 +123,7 @@ export function useConsumerSubscription(): ConsumerSubscription {
     canTuneDeck: isPro,
     // Pro is the top tier, and a Pro user CAN still hit a cap (5 itinerary
     // stops). They get a dismissal, not a pitch for a tier that doesn't exist.
-    upgradeCtaLabel: isPro ? 'Got it' : 'Upgrade to Pro',
+    upgradeCtaLabel: isPro || !purchasesSupported ? 'Got it' : 'Upgrade to Pro',
     ...limits,
     canCreateMoreSquads: (activeSquadCount) => activeSquadCount < limits.maxSquads,
     canAddMoreMembers: (memberCount) => memberCount < limits.maxMembersPerSquad,

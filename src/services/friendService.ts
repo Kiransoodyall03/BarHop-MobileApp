@@ -188,17 +188,23 @@ export async function requestFriendship(
   });
 }
 
-/** Accepts an inbound request, adding our own denormalized snapshot. */
+/**
+ * Accepts an inbound request, adding our own denormalized snapshot. A transaction
+ * has no local echo: a plain update shows as accepted on this phone before the
+ * server has it, and the likes listener that then opens is refused for good.
+ */
 export async function acceptFriendRequest(
   pairId: string,
   myUid: string,
   mySnapshot: FriendProfileSnapshot
 ): Promise<void> {
-  await updateDoc(doc(db, 'friendships', pairId), {
-    status: 'accepted',
-    [`profiles.${myUid}`]: mySnapshot,
-    acceptedAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+  await runTransaction(db, async (tx) => {
+    tx.update(doc(db, 'friendships', pairId), {
+      status: 'accepted',
+      [`profiles.${myUid}`]: mySnapshot,
+      acceptedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
   });
 }
 
@@ -284,8 +290,7 @@ export function listenToUserLikes(
       callback(data?.venueIds ?? [], data?.nameInChips === true);
     },
     (error) => {
-      // A permission-denied here is normal and transient: the friendship may
-      // have just been removed, or the listener raced the accept write.
+      // A permission-denied here is normal: the friendship may have just been removed.
       console.warn('[friendService] likes listener failed:', error);
       callback([], false);
     }

@@ -332,7 +332,7 @@ export interface ConsumerProfile {
   recapHidden?: { venues?: string[]; nights?: string[] };
   // Notification opt-outs; absent = on. publishWrapped reads monthly and annual,
   // socialPushes reads friends, squad and photos, and the phone reads weekend.
-  notify?: { monthly?: boolean; annual?: boolean; friends?: boolean; squad?: boolean; photos?: boolean; weekend?: boolean };
+  notify?: { monthly?: boolean; annual?: boolean; friends?: boolean; squad?: boolean; photos?: boolean; weekend?: boolean; chat?: boolean; matches?: boolean };
   // People this user blocked. Their photos, leaderboard rows and requests are
   // hidden here, and the friendships rule refuses new requests from them.
   blockedUids?: string[];
@@ -546,6 +546,8 @@ export interface Squad {
   // Absent on squads created before this field; they self-heal on first deck
   // load and show published venues only until then.
   deckDistrictIds?: string[];
+  /** Uids the host removed. The rules refuse a self-join from any of them. */
+  removedUids?: string[];
   createdAt: FirestoreTimestamp | Date;
 }
 
@@ -574,7 +576,8 @@ export interface SquadSeenDoc {
  */
 export function isVenueMatched(squad: Squad, venueId: string): boolean {
   const likes = squad.likes?.[venueId] ?? [];
-  return squad.members.length >= 2 && likes.length >= squad.members.length;
+  // By member, not by count: someone who left keeps their old likes on the doc.
+  return squad.members.length >= 2 && squad.members.every((uid) => likes.includes(uid));
 }
 
 // ── Friends (asynchronous solo-mode matching) ────────────────────────────────

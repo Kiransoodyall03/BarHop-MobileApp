@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Unsubscribe } from 'firebase/firestore';
 import {
+  fetchPublic,
   listenToFriend,
   listenToLinked,
   listenToMine,
-  listenToPublic,
   listenToSquad,
+  PUBLIC_TTL_MS,
   type Memory,
 } from '../services/memoryService';
 import { listenToNightLinks, type NightLink } from '../services/nightLinkService';
@@ -22,7 +23,20 @@ export interface MemoryFeed {
 const MAX_LINKS = 10;
 
 const subscribers: Record<string, (args: string[], onChange: (m: Memory[]) => void) => Unsubscribe> = {
-  public: (_, onChange) => listenToPublic(onChange),
+  public: (_, onChange) => {
+    let live = true;
+    const load = () =>
+      fetchPublic().then(
+        (photos) => live && onChange(photos),
+        (error) => console.warn('[useMemoryFeed] public photos failed:', error)
+      );
+    void load();
+    const timer = setInterval(load, PUBLIC_TTL_MS); // while the map stays open; also the retry after a failure
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  },
   mine: ([uid], onChange) => listenToMine(uid, onChange),
   friends: ([uid], onChange) => listenToFriend(uid, onChange),
   squad: ([id], onChange) => listenToSquad(id, onChange),
@@ -91,6 +105,8 @@ export function useMemoryFeed({ active, uid, friendUids, squadId, blocked }: {
         .filter(([key]) => key.split(':')[0] === kind)
         .flatMap(([, photos]) => photos)
         .filter((m) => isShown(m, uid, blocked));
-    return { public: of('public'), friends: of('friends'), squad: of('squad'), mine: of('mine'), linked: of('linked') };
+    // Mine come from the live `mine` list: the shared public one can still hold a photo I just deleted.
+    const others = of('public').filter((m) => m.ownerId !== uid);
+    return { public: others, friends: of('friends'), squad: of('squad'), mine: of('mine'), linked: of('linked') };
   }, [lists, uid, blocked]);
 }

@@ -230,6 +230,7 @@ export default function EditProfileScreen({ navigation }: Props) {
           selected={dietaryPreferences}
           onToggle={toggleDietary}
         />
+        <Text style={styles.note}>Optional. We save this to your profile to filter venues.</Text>
 
         <Pressable
           onPress={handleSave}
@@ -269,6 +270,7 @@ const createStyles = (colors: ThemeColors) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
+    note: { color: colors.textMuted, fontSize: 13, marginTop: -8, marginBottom: 18 },
     saveButton: {
       backgroundColor: colors.primary,
       borderRadius: 14,

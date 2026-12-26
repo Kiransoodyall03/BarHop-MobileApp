@@ -209,7 +209,12 @@ exports.refreshDistrictVenues = onSchedule(
       retryCount: 1,
     },
     async () => {
-      await runDistrictRefresh(admin.firestore(), FOURSQUARE_API_KEY.value());
+      const {succeeded, attempted} =
+        await runDistrictRefresh(admin.firestore(), FOURSQUARE_API_KEY.value());
+      // Without this the run shows as fine and retryCount never fires.
+      if (attempted > 0 && succeeded === 0) {
+        throw new Error(`All ${attempted} districts failed to refresh.`);
+      }
     });
 
 /**
@@ -294,10 +299,19 @@ async function runDistrictRefresh(db, apiKey) {
 
       // Drop stubs for venues an owner has already published (their card
       // replaces the auto-generated one).
-      const venues = result.venues
+      let venues = result.venues
           .filter((v) => !claimedPlaceIds.has(v.placeId));
 
-      await db.collection("districtVenues").doc(district.id).set({
+      const snapshotRef = db.collection("districtVenues").doc(district.id);
+      if (!result.photosIncluded) {
+        // Out of credits: keep the photos the last run saved.
+        const old = (await snapshotRef.get()).data()?.venues ?? [];
+        const photos = new Map(old.map((v) => [v.placeId, v.photoUrl]));
+        venues = venues.map((v) => photos.get(v.placeId) ?
+          {...v, photoUrl: photos.get(v.placeId)} : v);
+      }
+
+      await snapshotRef.set({
         districtId: district.id,
         name: district.name,
         center: district.center,

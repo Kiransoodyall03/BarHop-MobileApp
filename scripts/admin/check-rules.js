@@ -88,7 +88,18 @@ async function signedInClient(name, email = `${name}-${Date.now()}@example.test`
     email,
     `pw-${Math.random().toString(36).slice(2)}`
   );
-  return { db, uid: cred.user.uid };
+  return { db, uid: cred.user.uid, user: cred.user };
+}
+
+/** Marks an emulator account's email as verified and refreshes its token. */
+async function verifyEmail({ uid, user }) {
+  const res = await fetch(`http://${AUTH}/identitytoolkit.googleapis.com/v1/projects/${PROJECT_ID}/accounts:update`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner' },
+    body: JSON.stringify({ localId: uid, emailVerified: true }),
+  });
+  if (!res.ok) throw new Error(`verifyEmail: ${res.status} ${await res.text()}`);
+  await user.getIdToken(true);
 }
 
 const squadDoc = (uid, pin) => ({
@@ -276,6 +287,109 @@ async function main() {
   await expect('venue create carrying publishedAt', false, () =>
     setDoc(doc(host.db, 'venues', 'x1'), { ownerId: host.uid, published: false, publishedAt: serverTimestamp() })
   );
+
+  const { Timestamp: Ts } = require('firebase/firestore');
+  const S = (stringValue) => ({ stringValue });
+  const B = (booleanValue) => ({ booleanValue });
+  /** Writes as the server; with `fields` named in the mask, other fields stay. */
+  const asServer = (docPath, fields) => emulatorRequest('PATCH',
+    `/v1/projects/${PROJECT_ID}/databases/(default)/documents/${docPath}?${Object.keys(fields).map((k) => `updateMask.fieldPaths=${k}`).join('&')}`, { fields });
+
+  // ── Venue approval, suspension and publishing ─────────────────────────────
+  {
+    const v = (client = host) => doc(client.db, 'venues', 'club');
+    const card = { ownerId: host.uid, name: 'Club', placeId: 'fsq1', published: false, verified: false, subscriptionTier: 'trial' };
+    const edit = (data) => updateDoc(v(), data);
+    const create = (extra) => setDoc(doc(host.db, 'venues', 'x2'), { ...card, ...extra });
+    await expect('create a venue already verified', false, () => create({ verified: true }));
+    await expect('create a venue on a paid tier', false, () => create({ subscriptionTier: 'pro' }));
+    await expect('create a venue already published', false, () => create({ published: true }));
+    await expect('create a venue with a free period', false, () => create({ compUntil: 9e15 }));
+    await expect('create a venue with a suspended field', false, () => create({ suspended: false }));
+    await expect('create an unverified draft', true, () => setDoc(v(), card));
+    await expect('owner verifies their own venue', false, () => edit({ verified: true }));
+    await expect('owner renames an unapproved venue', true, () => edit({ name: 'Club 2', placeId: 'fsq2' }));
+    await asServer('venues/club', { subscriptionTier: S('pro') });
+    await expect('publish a paid venue that is not approved', false, () => edit({ published: true }));
+    await asServer('venues/club', { verified: B(true) });
+    await expect('publish a paid, approved venue', true, () => edit({ published: true }));
+    await expect('rename an approved venue', false, () => edit({ name: 'Famous Club' }));
+    await expect('move an approved venue to another place id', false, () => edit({ placeId: 'fsq9' }));
+    await expect('a normal edit that sends the same name and place id', true, () => edit({ name: 'Club 2', placeId: 'fsq2', description: 'New' }));
+    await expect('owner unpublishes', true, () => edit({ published: false }));
+    await expect('owner gives themselves a free period', false, () => edit({ compUntil: 9e15 }));
+    await expect('owner changes the tier', false, () => edit({ subscriptionTier: 'enterprise' }));
+    await expect('a stranger edits the venue', false, () => updateDoc(v(stranger), { name: 'x' }));
+    await asServer('venues/club', { suspended: B(true), published: B(false) });
+    await expect('publish a suspended venue', false, () => edit({ published: true }));
+    await expect('owner lifts the suspension', false, () => edit({ suspended: false }));
+    await expect('owner rewrites the note that a restore reads', false, () => edit({ suspension: { withUser: true, wasPublished: true } }));
+    await expect('owner lifts it and publishes in one write', false, () => edit({ suspended: false, published: true }));
+    await expect('owner deletes a suspended venue', false, () => deleteDoc(v()));
+    await expect('owner fixes the card while suspended', true, () => edit({ description: 'Fixed' }));
+    await asServer('venues/club', { suspended: B(false), subscriptionTier: S('trial') });
+    await expect('publish an approved venue without a plan', false, () => edit({ published: true }));
+
+    // Analytics: one bad date used to blank the owner's dashboard.
+    const day = (id, client = stranger) => doc(client.db, 'venues', 'club', 'analytics', id);
+    const today = Ts.fromMillis(Date.now());
+    await expect('first swipe of the day', true, () => setDoc(day('2026-12-26'), { date: today, swipedRight: 1, swipedLeft: 0 }));
+    await expect('next swipe', true, () => updateDoc(day('2026-12-26'), { date: today, swipedLeft: 1 }));
+    await expect('a swipe that turns the date into text', false, () => updateDoc(day('2026-12-26'), { date: 'x', swipedLeft: 2 }));
+    await expect('an analytics doc with a made-up id', false, () => setDoc(day('junk'), { date: today, swipedRight: 1, swipedLeft: 0 }));
+    await expect('owner deletes their venue', true, () => deleteDoc(v()));
+  }
+
+  // ── Users: verification and suspension are the server's ───────────────────
+  {
+    const me = (client, data) => setDoc(doc(client.db, 'users', client.uid), data, { merge: true });
+    await expect('sign up as UNVERIFIED', true, () => me(joiner, { displayName: 'J', verificationStatus: 'UNVERIFIED' }));
+    await expect('verify your own account', false, () => me(joiner, { verificationStatus: 'VERIFIED' }));
+    await expect('create your account already verified', false, () => me(stranger, { verificationStatus: 'VERIFIED' }));
+    await asServer(`users/${joiner.uid}`, { verificationStatus: S('VERIFIED'), suspended: B(true) });
+    await expect('a verified, suspended user edits their name', true, () => me(joiner, { displayName: 'J2' }));
+    await expect('lift your own suspension', false, () => me(joiner, { suspended: false }));
+    await expect('delete your user doc to drop the suspension', false, () => deleteDoc(doc(joiner.db, 'users', joiner.uid)));
+    await asServer(`users/${joiner.uid}`, { suspended: B(false) });
+  }
+
+  // ── Removed members stay out, and voucher Pro holds 7 ─────────────────────
+  {
+    const seedSquad = (id, members, extra = {}) => asServer(`squads/${id}`, {
+      hostId: S(host.uid), isActive: B(true), members: { arrayValue: { values: members.map(S) } }, ...extra,
+    });
+    const at = (client, id) => doc(client.db, 'squads', id);
+    const join = (client, id) => updateDoc(at(client, id), { members: arrayUnion(client.uid), [`memberNames.${client.uid}`]: 'N' });
+    await seedSquad('kick', [host.uid, joiner.uid, 'third']);
+    await expect('a member puts someone on the removed list', false, () => updateDoc(at(joiner, 'kick'), { removedUids: arrayUnion(stranger.uid) }));
+    await expect('host lists someone else than the one removed', false, () =>
+      updateDoc(at(host, 'kick'), { members: arrayRemove(joiner.uid), removedUids: arrayUnion(stranger.uid) }));
+    await expect('host removes a member and lists them', true, () =>
+      updateDoc(at(host, 'kick'), { members: arrayRemove(joiner.uid), removedUids: arrayUnion(joiner.uid) }));
+    await expect('the removed member joins again', false, () => join(joiner, 'kick'));
+    await expect('the removed member clears the list and joins', false, () =>
+      updateDoc(at(joiner, 'kick'), { members: arrayUnion(joiner.uid), removedUids: [] }));
+    await expect('someone else still joins', true, () => join(stranger, 'kick'));
+    await expect('a member clears the removed list', false, () => updateDoc(at(stranger, 'kick'), { removedUids: [] }));
+    await expect('a member still swipes', true, () => updateDoc(at(stranger, 'kick'), { 'likes.v1': arrayUnion(stranger.uid) }));
+
+    // The host's Pro has lapsed, leaving more members than a free squad holds.
+    await asServer(`users/${host.uid}`, { consumerTier: S('free') });
+    await seedSquad('lapsed', [host.uid, joiner.uid, 'm3', 'm4', 'm5', 'm6']);
+    await expect('nobody joins a squad over its limit', false, () => join(stranger, 'lapsed'));
+    await expect('host removes someone from a squad over its limit', true, () =>
+      updateDoc(at(host, 'lapsed'), { members: arrayRemove('m6'), removedUids: arrayUnion('m6') }));
+    await expect('a member leaves a squad over its limit', true, () => updateDoc(at(joiner, 'lapsed'), { members: arrayRemove(joiner.uid) }));
+    await expect('host ends a squad over its limit', true, () => updateDoc(at(host, 'lapsed'), { isActive: false }));
+
+    await seedSquad('vip', [host.uid, 'm2', 'm3']);
+    await expect('a 4th member of a free squad', false, () => join(joiner, 'vip'));
+    await asServer(`users/${host.uid}`, { proGrantExpiresAt: { timestampValue: new Date(Date.now() - 60e3).toISOString() } });
+    await expect('a 4th member after the voucher ended', false, () => join(joiner, 'vip'));
+    await asServer(`users/${host.uid}`, { proGrantExpiresAt: { timestampValue: new Date(Date.now() + 86400e3).toISOString() } });
+    await expect('a 4th member while the host has voucher Pro', true, () => join(joiner, 'vip'));
+    await asServer(`users/${host.uid}`, { consumerTier: S('pro') });
+  }
 
   // ── Memory Map + Wrapped, slice A checks (visits, wrapped) ──
   {
@@ -467,8 +581,16 @@ async function main() {
     await expect('report the same photo again', false, () => report(stranger, `pub_${stranger.uid}`));
     await expect("a report under someone else's uid", false, () => report(stranger, `pub_${friend.uid}`));
     await expect('a report whose memoryId does not match its id', false, () => report(friend, `pub_${friend.uid}`, { memoryId: 'fri' }));
-    const chatId = 'chat~squad1~msg1';
-    await expect('report a chat message', true, () => report(stranger, `${chatId}_${stranger.uid}`, { memoryId: chatId, reason: 'x'.repeat(200) }));
+    const chatReport = (client, chatId) => report(client, `${chatId}_${client.uid}`, { memoryId: chatId, reason: 'x'.repeat(200) });
+    await seed('squads/night-squad/messages/msg1', { senderId: { stringValue: host.uid }, text: { stringValue: 'hi' } });
+    await expect('a member reports a chat message', true, () => chatReport(friend, 'chat~night-squad~msg1'));
+    await expect('a stranger reports a chat message', false, () => chatReport(stranger, 'chat~night-squad~msg1'));
+    await expect('report a message that does not exist', false, () => chatReport(friend, 'chat~night-squad~nope'));
+    await expect('report a message in a made-up squad', false, () => chatReport(friend, 'chat~nope~msg1'));
+    const personReport = (client, uid) => report(client, `user~${uid}_${client.uid}`, { memoryId: `user~${uid}`, reason: 'Person' });
+    await expect('report a person', true, () => personReport(stranger, host.uid));
+    await expect('report a person who does not exist', false, () => personReport(stranger, 'nobody'));
+    await expect('report a photo that does not exist', false, () => report(stranger, `nope_${stranger.uid}`, { memoryId: 'nope' }));
     await expect('read a report', false, () => getDoc(doc(stranger.db, 'reports', `pub_${stranger.uid}`)));
     await expect('list reports', false, () => getDocs(collection(stranger.db, 'reports')));
     await expect('clear a report', false, () => deleteDoc(doc(stranger.db, 'reports', `pub_${stranger.uid}`)));
@@ -478,6 +600,11 @@ async function main() {
     // The admin console: review a report, hide or keep, then clear it.
     await emulatorAuthReset();
     const reviewer = await signedInClient('reviewer', 'kiransoodyall03@gmail.com');
+    await expect('the admin email before it is verified', false, () => getDocs(collection(reviewer.db, 'reports')));
+    await verifyEmail(reviewer);
+    await expect('admin reads the action log', true, () => getDocs(query(collection(reviewer.db, 'adminLog'), orderBy('at', 'desc'), limit(100))));
+    await expect('admin writes the action log', false, () => addDoc(collection(reviewer.db, 'adminLog'), { action: 'x' }));
+    await expect('a user reads the action log', false, () => getDocs(collection(stranger.db, 'adminLog')));
     await expect('admin lists reports', true, () => getDocs(collection(reviewer.db, 'reports')));
     await expect('admin opens a photo by id', true, () => getDoc(mem(reviewer, 'fri')));
     await expect('admin lists friends-only photos', false, () => getDocs(query(collection(reviewer.db, 'memories'), where('visibility', '==', 'friends'))));
@@ -549,6 +676,9 @@ async function main() {
       setDoc(pairRef(stranger, host), { users: [stranger.uid, friend.uid], status: 'pending', requestedBy: stranger.uid, profiles: {} }));
     await expect('part 1: a 1.3.0 request without viaCode', true, () => request(stranger, host));
     await deleteDoc(pairRef(stranger, host));
+    await setDoc(doc(host.db, 'users', host.uid), { blockedUids: [stranger.uid] }, { merge: true });
+    await expect('part 1: request to someone who blocked you', false, () => request(stranger, host));
+    await setDoc(doc(host.db, 'users', host.uid), { blockedUids: [] }, { merge: true });
 
     // The same file with the part 2 line switched on.
     const part2 = source.replace('// PART2 ', '');

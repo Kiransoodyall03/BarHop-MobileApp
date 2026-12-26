@@ -7,6 +7,7 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocs,
   increment,
   limit,
   onSnapshot,
@@ -227,16 +228,36 @@ function listen(constraints: QueryConstraint[], onChange: (memories: Memory[]) =
 
 const newest = (max: number) => [orderBy('createdAt', 'desc'), limit(max)];
 
-export const listenToPublic = (onChange: (m: Memory[]) => void, venueKey?: string) =>
-  listen(
-    [
-      where('visibility', '==', 'public'),
-      where('hidden', '==', false),
-      ...(venueKey ? [where('venueKey', '==', venueKey)] : []),
-      ...newest(100),
-    ],
-    onChange
-  );
+const publicOnly = () => [where('visibility', '==', 'public'), where('hidden', '==', false)];
+
+/** One venue's public photos, live. */
+export const listenToPublic = (onChange: (m: Memory[]) => void, venueKey: string) =>
+  listen([...publicOnly(), where('venueKey', '==', venueKey), ...newest(100)], onChange);
+
+export const PUBLIC_TTL_MS = 5 * 60_000;
+let publicCache: { at: number; photos: Promise<Memory[]> } | null = null;
+
+/**
+ * The newest public photos anywhere, read once and shared for 5 minutes. Live, every
+ * open map would pay for every new photo and like in the country.
+ * shortcut: 100 nationwide, so a busy city can push another off the map; store a city on each photo before a second one is busy.
+ */
+export function fetchPublic(): Promise<Memory[]> {
+  if (publicCache && Date.now() - publicCache.at < PUBLIC_TTL_MS) return publicCache.photos;
+  const entry = { at: Date.now(), photos: readPublic() };
+  publicCache = entry;
+  entry.photos.catch(() => {
+    if (publicCache === entry) publicCache = null;
+  });
+  return entry.photos;
+}
+
+async function readPublic(): Promise<Memory[]> {
+  const snapshot = await getDocs(query(collection(db, 'memories'), ...publicOnly(), ...newest(100)));
+  // Offline, getDocs answers from an empty cache instead of failing.
+  if (snapshot.empty && snapshot.metadata.fromCache) throw new Error('offline: no photos loaded');
+  return snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Memory, 'id'>) }));
+}
 
 // shortcut: one query per friend each time the map opens, move to a feed built on the server if friend lists grow.
 export const listenToFriend = (friendUid: string, onChange: (m: Memory[]) => void) =>
@@ -270,6 +291,12 @@ export async function setLiked(memoryId: string, uid: string, liked: boolean): P
   else batch.delete(likeRef);
   batch.update(doc(db, 'memories', memoryId), { likeCount: increment(liked ? 1 : -1) });
   await confirmed(batch.commit());
+}
+
+/** Reports a person, in the photo reports' shape: `memoryId` names the account instead of a photo. */
+export async function reportPerson(theirUid: string, name: string, uid: string): Promise<void> {
+  const reason = Array.from(`Person ${theirUid}, shown as: ${name}`).slice(0, 200).join('');
+  await reportMemory(`user~${theirUid}`, uid, reason);
 }
 
 export async function reportMemory(memoryId: string, uid: string, reason: string): Promise<void> {

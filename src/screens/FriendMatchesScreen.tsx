@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Avatar from '../components/Avatar';
 import ProUpsellModal from '../components/ProUpsellModal';
+import FoursquareCredit from '../components/FoursquareCredit';
 import { useAuth } from '../context/AuthContext';
 import { useSquad } from '../context/SquadContext';
 import { useFriends } from '../context/FriendsContext';
@@ -181,12 +182,14 @@ export default function FriendMatchesScreen({ route }: Props) {
             );
           })
         )}
+        {venues?.some((v) => v.autoCreated) ? <FoursquareCredit /> : null}
       </ScrollView>
 
       <ProUpsellModal
         visible={upsellVisible}
         title="Your plan is full"
         message={`Your plan holds ${maxItineraryStops} stops. Upgrade for more room.`}
+        limitMessage={`Your plan holds ${maxItineraryStops} stops. Remove one to add another.`}
         ctaLabel={upgradeCtaLabel}
         source="friend-matches"
         onClose={() => setUpsellVisible(false)}

@@ -19,6 +19,7 @@ import {
   fetchDistrictStats,
   fetchDistrictVenueIds,
 } from '../services/districtService';
+import FoursquareCredit from '../components/FoursquareCredit';
 import { haversineKm } from '../utils/geo';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { withAlpha, type ThemeColors } from '../theme/colors';
@@ -231,6 +232,7 @@ export default function AreaSelectorScreen({ navigation }: Props) {
                     {focusedStats.friendLikes === 1 ? '' : 's'} your friends liked
                   </Text>
                 )}
+                {focusedStats && <FoursquareCredit />}
               </View>
               <Pressable
                 style={[styles.pickButton, focusedSelected && styles.pickButtonOn]}

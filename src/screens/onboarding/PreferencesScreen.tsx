@@ -38,7 +38,7 @@ export default function PreferencesScreen({ navigation }: Props) {
         onToggle={toggleCategory}
       />
       <ChipSelect
-        label="Dietary needs"
+        label="Dietary needs (optional, saved to your profile to filter venues)"
         options={DIETARY_OPTIONS}
         selected={dietaryPreferences}
         onToggle={toggleDietary}

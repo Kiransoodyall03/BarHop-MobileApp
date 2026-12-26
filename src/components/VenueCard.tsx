@@ -210,6 +210,8 @@ export default function VenueCard({
           <Text style={styles.address} numberOfLines={1}>
             📍 {venue.address}
           </Text>
+          {/* Not a link: taps here change the photo. The details sheet has the link. */}
+          {venue.autoCreated && <Text style={styles.credit}>Powered by Foursquare</Text>}
         </LinearGradient>
       </View>
     </>
@@ -582,6 +584,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     distance: { color: 'rgba(255, 255, 255, 0.65)', fontSize: 13, fontWeight: '600' },
 
+    credit: { color: 'rgba(255, 255, 255, 0.82)', fontSize: 12, fontWeight: '600', marginTop: 6 },
     address: {
       color: 'rgba(255, 255, 255, 0.82)',
       fontSize: 14,

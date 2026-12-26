@@ -1,6 +1,7 @@
 // Profile → Wrapped Settings. The recaps themselves stay on Profile (WrappedProfileSection).
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, AppState, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
 import { SettingsPage, SettingsRow, SettingsSection, SwitchRow } from '../../components/settings/SettingsRows';
 import WrappedLocationSheet from '../../components/WrappedLocationSheet';
@@ -47,6 +48,26 @@ export default function WrappedSettingsScreen() {
     } else setAskVisible(true);
   }
 
+  // iPhone asks for "Always" only once, so after a refusal Settings is the only way to turn this on.
+  async function explainRefusal() {
+    if (Platform.OS !== 'ios') return;
+    const [use, always] = await Promise.all([
+      Location.getForegroundPermissionsAsync(),
+      Location.getBackgroundPermissionsAsync(),
+    ]);
+    // Without any location access the sheet has already sent them to Settings.
+    if (!use.granted || always.status !== 'denied') return;
+    // iOS drops an alert shown while the sheet is still closing.
+    setTimeout(
+      () =>
+        Alert.alert('Automatic nights are off', "To turn them on, set BarHop's location access to Always in Settings.", [
+          { text: 'Not now', style: 'cancel' },
+          { text: 'Open Settings', onPress: () => Linking.openSettings() },
+        ]),
+      350
+    );
+  }
+
   async function unhide(kind: 'venues' | 'nights', key: string) {
     if (!uid) return;
     await unhideFromRecaps(uid, kind, key).catch((e) => console.warn('[Wrapped] unhide failed:', e));
@@ -79,6 +100,7 @@ export default function WrappedSettingsScreen() {
         onDone={(on) => {
           setAskVisible(false);
           setAutoOn(on);
+          if (!on) explainRefusal().catch((e) => console.warn('[WrappedSettings] permission check failed:', e));
         }}
       />
       <Modal visible={hiddenOpen} transparent animationType="slide" onRequestClose={() => setHiddenOpen(false)}>

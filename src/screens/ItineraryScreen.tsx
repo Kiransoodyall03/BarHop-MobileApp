@@ -20,6 +20,7 @@ import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import Avatar from '../components/Avatar';
+import FoursquareCredit from '../components/FoursquareCredit';
 import MemoryFab from '../components/MemoryFab';
 import { EmberPin, MemoryPin } from '../components/map/MapPins';
 import PlanSheet from '../components/map/PlanSheet';
@@ -45,6 +46,7 @@ import {
   removeStop,
 } from '../services/itineraryService';
 import type { Memory } from '../services/memoryService';
+import { isStubVenueId } from '../services/districtService';
 import { fetchLikedVenueIds, fetchVenuesByIds } from '../services/venueService';
 import { automaticNightsAvailable, automaticNightsOn, listedVenues } from '../services/visitService';
 import { estimateTravel } from '../utils/geo';
@@ -83,7 +85,7 @@ export default function ItineraryScreen() {
   const { height: windowHeight } = useWindowDimensions();
   const { colors, mode } = useTheme();
   const styles = useThemedStyles(createStyles);
-  const { tier, maxItineraryStops, upgradeCtaLabel } = useConsumerSubscription();
+  const { tier, maxItineraryStops, showPro, upgradeCtaLabel } = useConsumerSubscription();
 
   // The one-itinerary rule: squad plan while in a squad, else personal plan.
   const planKey = user ? itineraryKeyFor(user.uid, isInSquad ? squadId : null) : null;
@@ -396,6 +398,7 @@ export default function ItineraryScreen() {
         ) : null}
         <MapButton icon="qr-code-outline" label="Link my night" onPress={() => navigation.navigate('NightLink')} styles={styles} colors={colors} />
       </View>
+      {venues.length > 0 ? <FoursquareCredit style={[styles.mapCredit, { top: insets.top + 54 }]} /> : null}
       {/* ── Dock: tonight's photos, the button, then the plan ───────────── */}
       <View style={styles.dock} pointerEvents="box-none">
         <MemoryFab
@@ -435,7 +438,9 @@ export default function ItineraryScreen() {
                 />
                 <Text style={[styles.addButtonText, atCap && styles.addButtonTextLocked]}>
                   {atCap
-                    ? `${tier === 'free' ? 'Free' : 'Pro'} plan · ${maxItineraryStops} stops`
+                    ? showPro
+                      ? `${tier === 'free' ? 'Free' : 'Pro'} plan · ${maxItineraryStops} stops`
+                      : 'Plan full'
                     : 'Add Stop'}
                 </Text>
               </Pressable>
@@ -482,6 +487,7 @@ export default function ItineraryScreen() {
               ))}
               {/* Google asks for this wherever its walking routes are shown. */}
               {route?.walk ? <Text style={styles.walkNote}>Walking routes may be missing clear pavements. Watch your step.</Text> : null}
+              {stops.some((stop) => isStubVenueId(stop.venueId)) ? <FoursquareCredit style={styles.listCredit} /> : null}
             </ScrollView>
           )}
         </PlanSheet>
@@ -505,6 +511,7 @@ export default function ItineraryScreen() {
             ? `Free plans hold ${maxItineraryStops} stops. BarHop Pro takes you to 5.`
             : `Plans hold up to ${maxItineraryStops} stops. Remove one to add another.`
         }
+        limitMessage={`Your plan holds ${maxItineraryStops} stops. Remove one to add another.`}
         ctaLabel={upgradeCtaLabel}
         source="itinerary"
         onClose={() => setUpsellVisible(false)}
@@ -682,6 +689,7 @@ function AddStopModal({
             <FlatList
               data={candidates}
               keyExtractor={(venue) => venue.id}
+              ListFooterComponent={candidates.some((v) => v.autoCreated) ? <FoursquareCredit style={styles.listCredit} /> : null}
               renderItem={({ item }) => (
                 <View style={styles.candidateRow}>
                   {item.images?.[0] ? (
@@ -720,6 +728,8 @@ const createStyles = (colors: ThemeColors) =>
     dock: { position: 'absolute', left: 0, right: 0, bottom: 0 },
     rail: { marginBottom: 14 },
     mapHeader: { position: 'absolute', left: 16, right: 16, flexDirection: 'row', alignItems: 'center', gap: 8 },
+    mapCredit: { position: 'absolute', left: 16, paddingHorizontal: 10, borderRadius: 14, overflow: 'hidden', backgroundColor: colors.tabBarBg },
+    listCredit: { textAlign: 'center', marginTop: 10 },
     mapButton: {
       width: 40,
       height: 40,

@@ -20,7 +20,9 @@ import ProUpsellModal from '../components/ProUpsellModal';
 import { useAuth } from '../context/AuthContext';
 import { useSquad } from '../context/SquadContext';
 import { useConsumerSubscription } from '../hooks/useConsumerSubscription';
-import { SquadLimitError } from '../services/squadService';
+import { confirmed } from '../services/memoryService';
+import { removeSquadMember, SquadLimitError } from '../services/squadService';
+import { describeFirebaseError } from '../utils/firebaseErrors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import type { ThemeColors } from '../theme/colors';
 import type { MainTabsParamList } from '../navigation/MainTabs';
@@ -44,20 +46,29 @@ export default function SquadScreen({ navigation }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Free-tier gate copy — set when a SquadLimitError aborts an operation.
-  const [upsell, setUpsell] = useState<{ title: string; message: string } | null>(null);
+  const [upsell, setUpsell] = useState<{ title: string; message: string; limitMessage: string } | null>(null);
 
   function showLimitUpsell(limitError: SquadLimitError) {
-    setUpsell(
-      limitError.code === 'squad-full'
-        ? {
-            title: 'Squad Full!',
-            message: `${limitError.message} Upgrade for bigger nights out.`,
-          }
-        : {
-            title: 'Max Squads Reached!',
-            message: `${limitError.message} Leave one, or upgrade for more crews.`,
-          }
-    );
+    setUpsell({
+      title: 'Max Squads Reached!',
+      message: `${limitError.message} Leave one, or upgrade for more crews.`,
+      limitMessage: `${limitError.message} Leave one to join another.`,
+    });
+  }
+
+  function confirmRemove(id: string, uid: string, name: string) {
+    Alert.alert(`Remove ${name}?`, "They leave this squad now and can't rejoin it with the PIN.", [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: () => {
+          confirmed(removeSquadMember(id, uid)).catch((e) =>
+            Alert.alert('Could not remove them', describeFirebaseError(e, 'Try again in a moment.'))
+          );
+        },
+      },
+    ]);
   }
 
   async function handleCreate() {
@@ -156,6 +167,17 @@ export default function SquadScreen({ navigation }: Props) {
                   <View style={styles.hostBadge}>
                     <Text style={styles.hostBadgeText}>HOST</Text>
                   </View>
+                )}
+                {isHost && squadId && uid !== user?.uid && (
+                  <Pressable
+                    style={({ pressed }) => pressed && styles.dim}
+                    onPress={() => confirmRemove(squadId, uid, name)}
+                    hitSlop={12}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${name} from the squad`}
+                  >
+                    <Text style={styles.removeText}>Remove</Text>
+                  </Pressable>
                 )}
               </View>
             );
@@ -322,6 +344,7 @@ export default function SquadScreen({ navigation }: Props) {
         visible={!!upsell}
         title={upsell?.title}
         message={upsell?.message}
+        limitMessage={upsell?.limitMessage}
         ctaLabel={upgradeCtaLabel}
         source="squad"
         onClose={() => setUpsell(null)}
@@ -519,6 +542,7 @@ const createStyles = (colors: ThemeColors) =>
       paddingVertical: 3,
     },
     hostBadgeText: { color: colors.primaryText, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
+    removeText: { color: colors.nope, fontSize: 14, fontWeight: '700' },
     waitingText: { color: colors.textFaint, fontSize: 14, marginTop: 10, fontStyle: 'italic' },
     leaveButton: { alignItems: 'center', marginTop: 16, paddingVertical: 12 },
     leaveButtonText: { color: colors.nope, fontSize: 15, fontWeight: '700' },

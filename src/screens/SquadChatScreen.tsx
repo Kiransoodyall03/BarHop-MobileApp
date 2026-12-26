@@ -30,11 +30,13 @@ import {
 } from '../services/chatService';
 import { setOpenChat } from '../services/pushService';
 import ChatTray from '../components/ChatTray';
+import FoursquareCredit from '../components/FoursquareCredit';
 import ProUpsellModal from '../components/ProUpsellModal';
 import { useConsumerSubscription } from '../hooks/useConsumerSubscription';
+import { isStubVenueId } from '../services/districtService';
 import { findSticker } from '../chat/stickers';
 import { BUBBLE_STYLES, DEFAULT_BUBBLE, bubbleColors } from '../chat/bubbles';
-import type { Gif } from '../chat/giphy';
+import { GIPHY_ENABLED, type Gif } from '../chat/giphy';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { inkScrim, type ThemeColors } from '../theme/colors';
 import type { RootStackParamList } from '../navigation/AppNavigator';
@@ -54,7 +56,7 @@ export default function SquadChatScreen({ navigation, route }: Props) {
   const { block } = useFriends();
   const squad = mySquads.find((s) => s.id === squadId) ?? null;
   const { colors, mode } = useTheme();
-  const { chatGifs, chatAllStickers, chatBubbles, upgradeCtaLabel } = useConsumerSubscription();
+  const { chatGifs, chatAllStickers, chatBubbles, showPro, upgradeCtaLabel } = useConsumerSubscription();
   const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
 
@@ -119,7 +121,7 @@ export default function SquadChatScreen({ navigation, route }: Props) {
   const showLocked = (what: 'stickers' | 'gifs' | 'bubbles') =>
     setUpsell({
       title: what === 'gifs' ? 'GIFs are Pro' : what === 'bubbles' ? 'Bubble styles are Pro' : 'That pack is Pro',
-      message: 'BarHop Pro unlocks GIFs, every sticker pack and custom chat bubbles. Your squad sees them free.',
+      message: `BarHop Pro unlocks ${GIPHY_ENABLED ? 'GIFs, ' : ''}every sticker pack and custom chat bubbles. Your squad sees them free.`,
     });
 
   const blocked = profile?.blockedUids ?? [];
@@ -139,7 +141,9 @@ export default function SquadChatScreen({ navigation, route }: Props) {
   const confirmBlock = ({ senderId, senderName }: SquadMessage) =>
     Alert.alert(
       `Block ${senderName}?`,
-      "You won't see their messages or photos, and they can't send you friend requests. This also ends any friendship or night link. They stay in this squad until you leave it.",
+      `You won't see their messages or photos, and they can't send you friend requests. This also ends any friendship or night link${
+        squad?.hostId === user?.uid ? ' and removes them from this squad.' : '. You can then choose to leave this squad.'
+      }`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -231,17 +235,22 @@ export default function SquadChatScreen({ navigation, route }: Props) {
           <Ionicons name="chevron-back" size={26} color={colors.text} />
         </Pressable>
         <Text style={styles.title}>Squad {squad?.pin ?? ''}</Text>
-        <Pressable
-          onPress={() => (chatBubbles ? setPickerOpen(true) : showLocked('bubbles'))}
-          hitSlop={12}
-          accessibilityLabel="Bubble style"
-        >
-          <Ionicons name="color-palette-outline" size={24} color={colors.text} />
-        </Pressable>
+        {showPro ? (
+          <Pressable
+            onPress={() => (chatBubbles ? setPickerOpen(true) : showLocked('bubbles'))}
+            hitSlop={12}
+            accessibilityLabel="Bubble style"
+          >
+            <Ionicons name="color-palette-outline" size={24} color={colors.text} />
+          </Pressable>
+        ) : (
+          <View style={styles.headerGap} />
+        )}
       </View>
 
+      {squad && messages.some((m) => m.venueId && isStubVenueId(m.venueId)) ? <FoursquareCredit style={styles.credit} /> : null}
       {!squad ? (
-        <Text style={styles.empty}>This squad has ended.</Text>
+        <Text style={styles.empty}>This squad has ended, or you're no longer in it.</Text>
       ) : (
         <FlatList
           inverted
@@ -273,7 +282,7 @@ export default function SquadChatScreen({ navigation, route }: Props) {
               setTrayOpen((o) => !o);
             }}
             style={styles.trayButton}
-            accessibilityLabel={trayOpen ? 'Close stickers and GIFs' : 'Stickers and GIFs'}
+            accessibilityLabel={`${trayOpen ? 'Close stickers' : 'Stickers'}${GIPHY_ENABLED ? ' and GIFs' : ''}`}
           >
             <Ionicons name={trayOpen ? 'close' : 'happy-outline'} size={24} color={colors.textMuted} />
           </Pressable>
@@ -349,6 +358,8 @@ function createStyles(colors: ThemeColors) {
       borderBottomColor: colors.border,
     },
     title: { color: colors.text, fontSize: 17, fontWeight: '700' },
+    credit: { textAlign: 'center' },
+    headerGap: { width: 24 }, // keeps the title centred
     list: { padding: 16, gap: 8, flexGrow: 1 },
     row: { alignItems: 'flex-start', maxWidth: '80%' },
     rowMine: { alignSelf: 'flex-end', alignItems: 'flex-end' },

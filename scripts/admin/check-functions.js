@@ -13,6 +13,13 @@ const assert = require('assert');
 const Module = require('module');
 const path = require('path');
 
+class HttpsError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
 // Minimal stand-ins for the two Firebase packages the functions require at load.
 const stubs = {
   'firebase-functions/v2/scheduler': { onSchedule: (opts, fn) => fn },
@@ -23,7 +30,7 @@ const stubs = {
     defineInt: (n, o) => ({ value: () => o.default }),
   },
   'firebase-functions/v2': { logger: console },
-  'firebase-functions/v2/https': { onCall: (opts, fn) => fn, onRequest: (opts, fn) => fn, HttpsError: Error },
+  'firebase-functions/v2/https': { onCall: (opts, fn) => fn, onRequest: (opts, fn) => fn, HttpsError },
   'firebase-functions/v2/firestore': { onDocumentCreated: (path, fn) => fn, onDocumentUpdated: (path, fn) => fn, onDocumentWritten: (path, fn) => fn },
   'firebase-admin': {},
 };
@@ -382,21 +389,44 @@ async function checkSocialPushes() {
     // The admin hears about the first report only; the third hides the photo.
     let reports = 0;
     const db = admin.firestore();
-    admin.firestore = () => ({ ...db, collection: (name) => (name === 'reports'
+    const saved = {}; // the report's own document
+    admin.firestore = () => ({ ...db, runTransaction: (fn) => fn({ get: (r) => r.get(), set: (r, v) => { data[r.path] = v; } }), collection: (name) => (name === 'reports'
       ? { where: () => ({ count: () => ({ get: async () => ({ data: () => ({ count: reports }) }) }) }) }
       : { doc: (id) => ({ get: async () => ({ exists: `${name}/${id}` in data, data: () => data[`${name}/${id}`] }), update: async (v) => Object.assign(data[`${name}/${id}`], v) }) }) });
     admin.auth = () => ({ getUserByEmail: async () => ({ uid: 'a' }) });
-    const report = (memoryId) => (reports += 1, countReports({ data: { data: () => ({ memoryId }) } }));
+    const report = (memoryId) => (reports += 1, countReports({ data: { data: () => ({ memoryId }), ref: { update: async (v) => Object.assign(saved, v) } } }));
+    const pushAgain = () => { data['adminState/reportPush'].at -= 11 * 60e3; };
     await report('m1');
     await report('m1');
     assert.deepStrictEqual(sent.slice(3).map((m) => [m.to, m.data.type]), [['A', 'report']]);
     assert.ok(!data['memories/m1'].hidden);
     await report('m1');
     assert.strictEqual(data['memories/m1'].hidden, true);
+    assert.strictEqual(data['memories/m1'].hiddenBySuspend, false); // so restoring its owner keeps it hidden
+
+    // The real message sits next to what the reporter typed; a burst of reports is one push.
+    reports = 0;
+    data['squads/s1/messages/x'] = { senderId: 'b', text: 'really hi' };
+    await report('chat~s1~x');
+    assert.deepStrictEqual(saved, { actualText: 'really hi', actualSenderId: 'b' });
+    assert.strictEqual(sent.length, 4);
+    pushAgain();
+    reports = 0;
+    await report('chat~s1~gone');
+    assert.deepStrictEqual(saved, { actualText: null, actualSenderId: null });
+    assert.strictEqual(sent.length, 5);
+    pushAgain();
+    reports = 2;
+    await report('user~b'); // a person has no photo to hide
+    reports = 0;
+    await report('user~b');
+    assert.strictEqual(sent.at(-1).title, 'New person report');
+    assert.strictEqual(sent.length, 6);
+    pushAgain();
     admin.auth = () => ({ getUserByEmail: async () => { throw new Error('no such user'); } });
     reports = 0;
     await report('chat~s~m'); // no admin account: nothing breaks
-    assert.strictEqual(sent.length, 4);
+    assert.strictEqual(sent.length, 6);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -451,7 +481,236 @@ async function checkPlanRoute() {
   }
 }
 
-checkSocialPushes().then(checkPlanRoute).then(
+// Users write their own itinerary stops: an id that is no single path segment once stopped every run.
+async function checkItineraryStops() {
+  const ids = ['stub:4b05', 'a/b', '', '.', '__x__', 'x'.repeat(129), null, 7, 'AbC_1-2'];
+  const doc = { id: 'me', data: () => ({ updatedAt: { toMillis: () => 5 }, stops: [null, ...ids.map((venueId) => ({ venueId }))] }) };
+  const query = { where: () => query, orderBy: () => query, limit: () => query, get: async () => ({ docs: [doc], size: 1 }) };
+  stubs['firebase-admin'].firestore = { Timestamp: { fromMillis: (ms) => ms } };
+  const events = await pop.readItineraryEvents({ collection: () => query }, 0, 9);
+  assert.deepStrictEqual(events.map((e) => e.venueId), ['stub:4b05', 'AbC_1-2']);
+}
+
+// ── refreshDistrictVenues: out of credits keeps the old photos, and a dead run fails ──
+async function checkDistrictRefresh() {
+  const data = {
+    'districts/d1': { name: 'D1', active: true, center: { latitude: 1, longitude: 2 }, radiusM: 100 },
+    'districtVenues/d1': { venues: [{ placeId: 'p1', photoUrl: 'old.jpg' }] },
+  };
+  const admin = stubs['firebase-admin'];
+  admin.firestore = Object.assign(() => memoryDb(data), {
+    Timestamp: { now: () => ({ toMillis: () => 0 }), fromMillis: (ms) => ms },
+    FieldValue: { increment: (n) => n, serverTimestamp: () => 0 },
+  });
+  Module._load = (request, ...rest) => stubs[request] ?? realLoad(request, ...rest);
+  const { refreshDistrictVenues } = require(path.join(fns, 'refreshDistrictVenues.js'));
+  Module._load = realLoad;
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => (String(url).includes('photos')
+      ? { ok: false, status: 429, text: async () => 'no credits' }
+      : { ok: true, status: 200, json: async () => ({ results: [place, { ...place, fsq_place_id: 'p2' }] }) });
+    await refreshDistrictVenues();
+    assert.deepStrictEqual(data['districtVenues/d1'].venues.map((v) => v.photoUrl), ['old.jpg', undefined]);
+    globalThis.fetch = async () => ({ ok: false, status: 401, text: async () => 'bad key' });
+    await assert.rejects(refreshDistrictVenues(), /districts failed/);
+    assert.strictEqual(data['districtVenues/d1'].venues[0].photoUrl, 'old.jpg');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+const DOC_ID = '__name__';
+const GONE = Symbol('delete');
+
+/** An in-memory Firestore: just the calls adminAction, deleteAccount and the refresh make. */
+function memoryDb(data) {
+  let added = 100; // three digits, so the logs keep their order
+  const write = (p, v) => {
+    const next = { ...data[p] };
+    for (const [k, value] of Object.entries(v)) {
+      if (value === GONE) delete next[k];
+      else next[k] = value;
+    }
+    data[p] = next;
+  };
+  const snap = (p) => ({ id: p.split('/').pop(), ref: ref(p), exists: p in data, data: () => data[p], get: (k) => data[p][k] });
+  const ref = (p) => ({
+    path: p, get: async () => snap(p),
+    set: async (v, options) => { if (!options?.merge) delete data[p]; write(p, v); },
+    update: async (v) => { if (!(p in data)) throw new Error(`no ${p}`); write(p, v); },
+  });
+  const inCollection = (name) => (p) => p.startsWith(`${name}/`) && p.split('/').length === name.split('/').length + 1;
+  const query = (match, tests) => ({
+    where: (k, op, v) => query(match, [...tests, (p) => {
+      const value = k === DOC_ID ? p.split('/').pop() : data[p][k];
+      return op === '==' ? value === v : op === 'array-contains' ? (value || []).includes(v) : op === '>=' ? value >= v : value < v;
+    }]),
+    limit: () => query(match, tests), select: () => query(match, tests),
+    get: async () => {
+      const docs = Object.keys(data).filter((p) => match(p) && tests.every((t) => t(p))).map(snap);
+      return { docs, empty: !docs.length, forEach: (fn) => docs.forEach(fn) };
+    },
+  });
+  return {
+    doc: ref,
+    collection: (name) => ({ ...query(inCollection(name), []), doc: (id) => ref(`${name}/${id}`), add: async (v) => write(`${name}/${added += 1}`, v) }),
+    collectionGroup: (name) => query((p) => p.split('/').at(-2) === name, []),
+    runTransaction: (fn) => fn({ get: (r) => r.get(), update: (r, v) => { write(r.path, v); }, set: (r, v) => { data[r.path] = v; } }),
+    bulkWriter: () => ({ update: (r, v) => r.update(v), delete: async (r) => { delete data[r.path]; }, close: async () => {} }),
+    recursiveDelete: async (r) => { for (const p of Object.keys(data)) if (p === r.path || p.startsWith(`${r.path}/`)) delete data[p]; },
+  };
+}
+
+// ── adminAction: who may act, what each action changes, and what it logs ─────
+async function checkAdminAction() {
+  const card = { ownerId: 'own', name: 'Club', address: '1 Road', latitude: -26, longitude: 28, images: ['a.jpg'], placeId: 'p1', published: false, verified: false, subscriptionTier: 'trial' };
+  const data = {
+    'venues/v1': { ...card }, 'venues/draft': { ownerId: 'own', name: 'Draft', images: [], subscriptionTier: 'pro' },
+    'venues/copy': { ...card, ownerId: 'fake', subscriptionTier: 'pro' },
+    'users/own': { subscriptionTier: 'pro', businessRole: 'Owner' }, 'users/pal': {}, 'users/boss': {},
+    'memories/pub': { ownerId: 'own', visibility: 'public', hidden: false },
+    'memories/bad': { ownerId: 'own', visibility: 'public', hidden: true }, // hidden by reports, before any suspension
+    'memories/fri': { ownerId: 'own', visibility: 'friends', hidden: false },
+    'memories/pub/likes/pal': {}, 'visits/pal_x': {}, 'visits/palm_x': {}, 'squads/s': { members: ['z'], removedUids: ['pal'] },
+  };
+  const db = memoryDb(data);
+  const login = {};
+  const files = [];
+  const users = { own: 'own@x.test', pal: 'pal@x.test', boss: 'kiransoodyall03@gmail.com' };
+  const found = (uid) => {
+    if (!users[uid]) throw Object.assign(new Error('none'), { code: 'auth/user-not-found' });
+    return { uid, email: users[uid] };
+  };
+  const admin = {
+    firestore: Object.assign(() => db, { FieldValue: { serverTimestamp: () => 'now' } }),
+    auth: () => ({
+      getUser: async (uid) => found(uid),
+      getUserByEmail: async (email) => found(Object.keys(users).find((uid) => users[uid] === email)),
+      updateUser: async (uid, v) => { login[uid] = { ...login[uid], ...v }; },
+      revokeRefreshTokens: async (uid) => { login[uid].revoked = true; },
+      deleteUser: async (uid) => { delete users[uid]; },
+    }),
+    storage: () => ({ bucket: () => ({ file: (p) => ({ delete: async () => { files.push(p); } }), deleteFiles: async () => {} }) }),
+  };
+  const adminFirestore = { FieldPath: { documentId: () => DOC_ID }, FieldValue: { delete: () => GONE, arrayRemove: () => [] } };
+  Module._load = (request, ...rest) => (request === 'firebase-admin' ? admin : request === 'firebase-admin/firestore' ? adminFirestore : stubs[request] ?? realLoad(request, ...rest));
+  for (const f of ['socialPushes.js', 'countReports.js', 'deleteAccount.js', 'adminAction.js']) delete require.cache[path.join(fns, f)];
+  const { adminAction, onVenueWrite } = require(path.join(fns, 'adminAction.js'));
+  Module._load = realLoad;
+
+  const token = { email: users.boss, email_verified: true };
+  const run = (input, auth = { uid: 'boss', token }) => adminAction({ auth, data: input });
+  const logs = () => Object.entries(data).filter(([p]) => p.startsWith('adminLog/')).map(([, d]) => d);
+  const refused = async (input, code) => {
+    const before = logs().length;
+    await assert.rejects(run(input), { code });
+    assert.strictEqual(logs().length, before + 1); // a refusal is logged too
+    assert.strictEqual(logs().at(-1).ok, false);
+  };
+  const reason = 'Real reason';
+
+  // Nobody but the admin with a verified email, and nothing is logged for them.
+  await assert.rejects(run({ action: 'approveVenue', id: 'v1' }, null), { code: 'unauthenticated' });
+  for (const bad of [{ email: users.pal, email_verified: true }, { email: users.boss, email_verified: false }, { email: users.boss }]) {
+    await assert.rejects(run({ action: 'approveVenue', id: 'v1' }, { uid: 'x', token: bad }), { code: 'permission-denied' });
+  }
+  assert.strictEqual(logs().length, 0);
+
+  for (const input of [undefined, { action: 'toString', id: 'v1' }, { action: 'approveVenue' }, { action: 'approveVenue', id: 'a/b' },
+    { action: 'approveVenue', id: '..' }, { action: 'suspendVenue', id: 'v1' }, { action: 'suspendUser', id: 'pal', reason: ' x ' }, { action: 'deleteUser', id: 'pal', reason: 'x'.repeat(501) },
+    { action: 'deletePhoto', id: 'pub' }, { action: 'compVenue', id: 'v1', months: 3 }, ...[0, 13, 1.5, '3', undefined].map((months) => ({ action: 'compVenue', id: 'v1', months, reason }))]) {
+    await refused(input, 'invalid-argument');
+  }
+  for (const action of ['suspendUser', 'restoreUser', 'deleteUser']) {
+    await refused({ action, id: 'boss', reason }, 'failed-precondition'); // never the admin
+    await refused({ action, id: users.boss, reason }, 'failed-precondition');
+    await refused({ action, id: 'nobody', reason }, 'not-found');
+  }
+  await refused({ action: 'approveVenue', id: 'nope' }, 'not-found');
+
+  // Approving: free stays a draft, incomplete is refused, paid goes live, a second claim on a place is refused.
+  const v1 = () => data['venues/v1'];
+  assert.deepStrictEqual(await run({ action: 'approveVenue', id: 'v1' }), { ok: true, published: false });
+  assert.strictEqual(v1().verified, true);
+  await refused({ action: 'approveVenue', id: 'v1' }, 'failed-precondition');
+  await refused({ action: 'approveVenue', id: 'draft' }, 'failed-precondition');
+  await refused({ action: 'approveVenue', id: 'copy' }, 'failed-precondition');
+  data['venues/copy'].placeId = 'p2';
+  const { runTransaction } = db;
+  db.runTransaction = (fn) => { data['venues/copy'] = { ...data['venues/copy'], placeId: 'p1' }; return runTransaction(fn); }; // swapped after the check
+  await refused({ action: 'approveVenue', id: 'copy' }, 'failed-precondition');
+  Object.assign(db, { runTransaction });
+  data['venues/copy'].placeId = 'p2';
+  assert.deepStrictEqual(await run({ action: 'approveVenue', id: 'copy' }), { ok: true, published: true });
+  const entry = logs().at(-1);
+  assert.deepStrictEqual(entry, { action: 'approveVenue', targetId: 'copy', reason: null, months: null, adminEmail: users.boss, ok: true, error: null, at: 'now' });
+
+  // A free plan.
+  const comp = await run({ action: 'compVenue', id: 'v1', months: 3, reason });
+  assert.ok(comp.published && comp.compUntil > Date.now() + 80 * 864e5 && comp.compUntil < Date.now() + 100 * 864e5);
+  assert.deepStrictEqual([v1().subscriptionTier, v1().published, v1().compUntil], ['pro', true, comp.compUntil]);
+  assert.strictEqual(data['users/own'].subscriptionTier, 'pro'); // the owner's own plan is not touched
+
+  // Suspend and restore one venue; a second suspend does not forget that it was live.
+  await run({ action: 'suspendVenue', id: 'v1', reason });
+  await run({ action: 'suspendVenue', id: 'v1', reason });
+  assert.deepStrictEqual([v1().suspended, v1().published], [true, false]);
+  assert.deepStrictEqual(await run({ action: 'restoreVenue', id: 'v1' }), { ok: true, published: true });
+  await refused({ action: 'restoreVenue', id: 'v1' }, 'failed-precondition');
+  await run({ action: 'suspendVenue', id: 'v1', reason });
+  v1().subscriptionTier = 'trial'; // the plan ends meanwhile
+  assert.deepStrictEqual(await run({ action: 'restoreVenue', id: 'v1' }), { ok: true, published: false });
+  assert.strictEqual(v1().hiddenUnpaid, true); // the next payment brings it back
+
+  // Suspend a person: restore undoes that and nothing else.
+  Object.assign(v1(), { subscriptionTier: 'pro', published: true });
+  data['venues/other'] = { ...card, placeId: 'p3', verified: true, subscriptionTier: 'pro', published: true };
+  await run({ action: 'suspendVenue', id: 'other', reason });
+  await refused({ action: 'restoreUser', id: 'own' }, 'failed-precondition'); // not suspended yet
+  await run({ action: 'suspendUser', id: users.own, reason }); // by email
+  assert.deepStrictEqual([data['users/own'].suspended, login.own.disabled, login.own.revoked], [true, true, true]);
+  assert.deepStrictEqual([v1().suspended, v1().published, data['venues/copy'].published], [true, false, true]);
+  assert.deepStrictEqual(['pub', 'bad', 'fri'].map((id) => data[`memories/${id}`].hidden), [true, true, false]);
+  await run({ action: 'restoreUser', id: 'own' });
+  assert.deepStrictEqual([data['users/own'].suspended, login.own.disabled], [false, false]);
+  assert.deepStrictEqual([v1().suspended, v1().published, data['venues/other'].suspended, data['venues/draft'].published], [false, true, true, false]);
+  assert.deepStrictEqual(['pub', 'bad', 'fri'].map((id) => data[`memories/${id}`].hidden), [false, true, false]);
+
+  // Delete one photo with its files, then a person.
+  await run({ action: 'deletePhoto', id: 'pub', reason });
+  assert.ok(!('memories/pub' in data) && !('memories/pub/likes/pal' in data) && 'memories/fri' in data);
+  assert.strictEqual(files.length, 8);
+  assert.ok(files.includes('memories/own/public/pub_back.jpg') && files.every((f) => f.includes('/pub_')));
+  await refused({ action: 'deletePhoto', id: 'pub', reason }, 'not-found');
+  await refused({ action: 'deleteUser', id: 'own', reason }, 'failed-precondition'); // a business
+  assert.ok('users/own' in data);
+  await run({ action: 'deleteUser', id: 'pal', reason });
+  assert.ok(!('users/pal' in data) && !('visits/pal_x' in data) && 'visits/palm_x' in data && !users.pal);
+  assert.deepStrictEqual(data['squads/s'].removedUids, []);
+
+  // A crash is logged, and its details stay on the server.
+  admin.auth = () => ({ getUser: async () => { throw new Error('secret detail'); } });
+  await assert.rejects(run({ action: 'suspendUser', id: 'own', reason }), { code: 'internal', message: 'This did not finish. Try again.' });
+  assert.strictEqual(logs().at(-1).error, 'secret detail');
+
+  // A paying owner's new venue gets the plan; the admin hears once that a paid venue waits.
+  let told = 0;
+  admin.auth = () => ({ getUserByEmail: async () => { told += 1; throw new Error('no push needed here'); } });
+  const wrote = (before, after) => onVenueWrite({ data: { before: { data: () => before }, after: after && { data: () => after, ref: db.doc('venues/new') } } });
+  data['venues/new'] = { ...card };
+  await wrote(undefined, { ...card });
+  assert.deepStrictEqual([data['venues/new'].subscriptionTier, data['venues/new'].published, told], ['pro', false, 0]);
+  await wrote(card, data['venues/new']);
+  await wrote(data['venues/new'], { ...data['venues/new'], name: 'Edited' });
+  assert.strictEqual(told, 1);
+  data['venues/new'] = { ...card };
+  await wrote(undefined, { ...card, ownerId: 'nobody' }); // no plan: stays on trial
+  await wrote(card, undefined); // deleted
+  assert.strictEqual(data['venues/new'].subscriptionTier, 'trial');
+}
+
+checkSocialPushes().then(checkPlanRoute).then(checkItineraryStops).then(checkDistrictRefresh).then(checkAdminAction).then(
   () => console.log('check-functions: all assertions passed'),
   (error) => {
     console.error(error);

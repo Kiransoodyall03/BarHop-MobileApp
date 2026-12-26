@@ -46,7 +46,7 @@ export default function AccountSettingsScreen() {
   const [locating, setLocating] = useState(false);
   const [redeemVisible, setRedeemVisible] = useState(false);
   const [termsOpen, setTermsOpen] = useState(false);
-  const { isPro } = useConsumerSubscription();
+  const { isPro, showPro } = useConsumerSubscription();
   const isFocused = useIsFocused();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [seeding, setSeeding] = useState(false);
@@ -268,6 +268,7 @@ export default function AccountSettingsScreen() {
     <>
     <SettingsPage>
       {/* Pro users get a manage path (both stores require it). */}
+      {(showPro || Platform.OS !== 'ios') && (
       <SettingsSection>
         {isPro ? (
           <SettingsRow
@@ -276,7 +277,7 @@ export default function AccountSettingsScreen() {
             subtitle={`Change or cancel your plan in ${STORE_NAME}`}
             onPress={() => Linking.openURL(SUBSCRIPTIONS_URL)}
           />
-        ) : (
+        ) : showPro && (
           <SettingsRow
             icon="sparkles"
             iconColor={colors.accent}
@@ -290,6 +291,7 @@ export default function AccountSettingsScreen() {
           <SettingsRow icon="ticket-outline" title="Redeem a code" subtitle="Unlock Pro with a voucher" onPress={() => setRedeemVisible(true)} />
         )}
       </SettingsSection>
+      )}
 
       <SettingsSection>
         <SettingsRow
@@ -446,8 +448,9 @@ export default function AccountSettingsScreen() {
     <RedeemCodeModal visible={redeemVisible} onClose={() => setRedeemVisible(false)} />
     <ProUpsellModal
       visible={tasteUpsell.visible}
-      title="Start fresh any time with Pro"
+      title={showPro ? 'Start fresh any time with Pro' : 'Not yet'}
       message={tasteUpsell.message}
+      limitMessage={tasteUpsell.message}
       onClose={() => setTasteUpsell((u) => ({ ...u, visible: false }))}
       source="taste-reset"
     />

@@ -69,6 +69,9 @@ export function SquadProvider({ children }: PropsWithChildren) {
   const [squadId, setSquadId] = useState<string | null>(null);
   const [mySquads, setMySquads] = useState<SquadWithId[]>([]);
   const [squadsLoaded, setSquadsLoaded] = useState(false);
+  const [listFromCache, setListFromCache] = useState(true);
+  // Joined on the server, but not in the live list yet.
+  const joiningRef = useRef<string | null>(null);
   const [storageRestoring, setStorageRestoring] = useState(true);
   // Set when the list query fails (a missing composite index can only be
   // deployed from the webapp repo). Falls back to the single-doc listener so
@@ -119,8 +122,9 @@ export function SquadProvider({ children }: PropsWithChildren) {
     setListenerFailed(false);
     const unsubscribe = listenToMySquads(
       user.uid,
-      (squads) => {
+      (squads, fromCache) => {
         setMySquads(squads);
+        setListFromCache(fromCache);
         setSquadsLoaded(true);
       },
       () => setListenerFailed(true)
@@ -158,14 +162,17 @@ export function SquadProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!squadsLoaded || listenerFailed || !squadId) return;
     if (mySquads.some((s) => s.id === squadId)) {
+      joiningRef.current = null;
       clearedStaleRef.current = false;
       AsyncStorage.setItem(SQUAD_CONFIRMED_KEY, String(Date.now())).catch(() => {});
       return;
     }
+    // Offline the list is empty, and a squad joined a moment ago isn't in it yet: neither means "left".
+    if (listFromCache || joiningRef.current === squadId) return;
     if (clearedStaleRef.current) return;
     clearedStaleRef.current = true;
     persistSquadId(null);
-  }, [squadsLoaded, listenerFailed, squadId, mySquads, persistSquadId]);
+  }, [squadsLoaded, listFromCache, listenerFailed, squadId, mySquads, persistSquadId]);
 
   // Tier gates live in squadService (SquadLimitError) — callers catch it to
   // raise the upsell modal. The tier rides along from the live profile.
@@ -198,6 +205,7 @@ export function SquadProvider({ children }: PropsWithChildren) {
         location,
         photoURL
       );
+      joiningRef.current = joinedId;
       persistSquadId(joinedId);
     },
     [user, displayName, consumerTier, location, photoURL, persistSquadId]

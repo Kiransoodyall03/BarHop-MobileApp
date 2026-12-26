@@ -30,6 +30,7 @@ import { TIER_LIMITS, useConsumerSubscription } from '../hooks/useConsumerSubscr
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import type { ThemeColors } from '../theme/colors';
 import { PRIVACY_URL, STORE_NAME } from '../utils/links';
+import { GIPHY_ENABLED } from '../chat/giphy';
 import { LIVE } from '../utils/liveFeatures';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Paywall'>;
@@ -46,12 +47,12 @@ const PRO_FEATURES: string[] = [
   'No ads, ever',
   'Unlimited swipes',
   'Filter by genre, dress code & cover',
-  'Live Vibe Check on every venue',
+  'Live Vibe Check where venues share it',
   "Tune your deck to tonight's vibe",
   `Squads of ${pro.maxMembersPerSquad} (up from ${free.maxMembersPerSquad})`,
   `${pro.maxItineraryStops} itinerary stops (up from ${free.maxItineraryStops})`,
   'Rewind accidental swipes',
-  'GIFs, sticker packs & custom chat bubbles',
+  GIPHY_ENABLED ? 'GIFs, sticker packs & custom chat bubbles' : 'Sticker packs & custom chat bubbles',
   LIVE.wrapped ? 'Wrapped deep stats and card themes' : 'Extra colours for your recap cards',
 ];
 

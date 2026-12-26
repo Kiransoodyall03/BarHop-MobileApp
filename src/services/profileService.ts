@@ -1,6 +1,7 @@
 import { doc, onSnapshot, serverTimestamp, setDoc, type Unsubscribe } from 'firebase/firestore';
 import * as Location from 'expo-location';
 import { db } from '../firebase/config';
+import { FIX_WAIT_MS } from '../deck/reach';
 import type { ConsumerProfile, LocationPermissionState } from '../types';
 
 /** Live subscription to the user's profile document. */
@@ -74,10 +75,15 @@ export async function captureLocation(uid: string): Promise<CaptureLocationResul
     return { status: 'denied', canAskAgain };
   }
 
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const position = await Location.getCurrentPositionAsync({
-      accuracy: Location.Accuracy.Balanced,
-    });
+    const position = await Promise.race([
+      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+      // Indoors a fix can take minutes, and onboarding waits on this call.
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('no position in time')), FIX_WAIT_MS);
+      }),
+    ]);
     await updateProfile(uid, {
       locationPermission: 'granted',
       location: {
@@ -91,6 +97,8 @@ export async function captureLocation(uid: string): Promise<CaptureLocationResul
     // record the permission so the UI reflects reality.
     console.warn('[profileService] could not get position:', error);
     await updateProfile(uid, { locationPermission: 'granted' });
+  } finally {
+    clearTimeout(timer);
   }
   return { status: 'granted' };
 }

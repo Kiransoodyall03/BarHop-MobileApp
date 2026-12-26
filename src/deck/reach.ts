@@ -31,7 +31,9 @@ const pointCentre = (p: LatLng, kind: ReachCentre['kind']): ReachCentre => ({
 });
 
 /**
- * Plan 1d table, exactly as BRIEF 4.8 tabulates it (centres, ownFix and banner per case).
+ * Plan 1d table as BRIEF 4.8 tabulates it (centres, ownFix and banner per case), plus the
+ * user's own point beside the fallback district, so a published venue near them is reachable
+ * where no district is seeded.
  * districtIds = every district whose centre lies within REACH_KM + its radius of any centre.
  */
 export function computeReach(input: ReachInput): Reach {
@@ -81,7 +83,7 @@ export function computeReach(input: ReachInput): Reach {
         fresh ? null : { kind: 'stale-location', districtName: null }
       );
     }
-    return result([districtCentre(near.d)], false, {
+    return result([pointCentre(usableFix, 'fix'), districtCentre(near.d)], false, {
       kind: 'out-of-range',
       districtName: near.d.name,
       km: fresh ? near.km : null,
@@ -90,7 +92,7 @@ export function computeReach(input: ReachInput): Reach {
 
   const near = nearest(home);
   return result(
-    [districtCentre(near.d)],
+    [...(input.storedLocation ? [pointCentre(home, 'district')] : []), districtCentre(near.d)],
     false,
     input.permission
       ? { kind: 'out-of-range', districtName: near.d.name, km: null }

@@ -415,7 +415,7 @@ export interface ReachInput {
 }
 
 export interface Reach {
-  /** Solo: [fix]. Pro areas: every picked district. Squad: every squad district. Fallback: [nearest district]. */
+  /** Solo: [fix]. Pro areas: every picked district. Squad: every squad district. Fallback: the user's own point, when known, plus the nearest district. */
   centres: ReachCentre[];
   /** Districts whose snapshots to load (centre within reachKm + district radius of a centre). */
   districtIds: string[];

@@ -38,7 +38,7 @@ import {
  */
 export class SquadLimitError extends Error {
   constructor(
-    public readonly code: 'max-squads' | 'squad-full',
+    public readonly code: 'max-squads',
     message: string
   ) {
     super(message);
@@ -103,17 +103,27 @@ function byNewest(a: SquadWithId, b: SquadWithId): number {
   return ms(b.createdAt) - ms(a.createdAt);
 }
 
-/** Live list of the user's active squads — drives the solo/squad switcher. */
+/**
+ * Live list of the user's active squads — drives the solo/squad switcher.
+ * `fromCache` true means the server hasn't answered: offline, that is an empty list.
+ */
 export function listenToMySquads(
   userId: string,
-  onChange: (squads: SquadWithId[]) => void,
+  onChange: (squads: SquadWithId[], fromCache: boolean) => void,
   onError?: (error: Error) => void
 ): Unsubscribe {
+  let lastFromCache: boolean | null = null;
   return onSnapshot(
     activeSquadsQuery(userId),
+    // Without this, an empty list the server later confirms never fires a second time.
+    { includeMetadataChanges: true },
     (snapshot) => {
+      const { fromCache } = snapshot.metadata;
+      if (fromCache === lastFromCache && !snapshot.docChanges().length) return;
+      lastFromCache = fromCache;
       onChange(
-        snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as Squad) })).sort(byNewest)
+        snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as Squad) })).sort(byNewest),
+        fromCache
       );
     },
     (error) => {
@@ -203,6 +213,8 @@ function isPermissionDenied(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === 'permission-denied';
 }
 
+// SquadScreen shows a join error only when it says "PIN" or "ended".
+const CANNOT_JOIN = 'That squad is full or has ended. Ask your host.';
 const NO_SQUAD_FOR_PIN = 'No active squad found for that PIN. Double-check it with your host.';
 
 /**
@@ -288,8 +300,9 @@ export async function ensureDeckDistricts(
 /**
  * Joins an active squad by PIN with a plain self-join (no transaction: after
  * rules deploy B a non-member can't read the squad). The member cap is
- * enforced by the rules, so a denied join means the squad is full. Throws
- * SquadLimitError when the squad is full, or a plain Error for a bad PIN.
+ * enforced by the rules, so a denied join means the squad is full, has ended, or
+ * the host removed this person. That is a plain Error, never an upsell: the cap
+ * follows the HOST's plan, so the joiner paying would not help.
  */
 export async function joinSquad(
   userId: string,
@@ -328,10 +341,7 @@ export async function joinSquad(
   // Capacity follows the SQUAD's tier (set from its host at creation). The
   // rules mirror this cap (squadMemberCap), which also covers the join race.
   const { maxMembersPerSquad } = limitsForTier(squad?.tier);
-  const fullMessage = `${tierLabel(squad?.tier)} squads hold ${maxMembersPerSquad} members.`;
-  if (squad && squad.members.length >= maxMembersPerSquad) {
-    throw new SquadLimitError('squad-full', fullMessage);
-  }
+  if (squad && squad.members.length >= maxMembersPerSquad) throw new Error(CANNOT_JOIN);
 
   const joinerDistrictIds = await safeResolveDistrictIds(location);
 
@@ -350,8 +360,7 @@ export async function joinSquad(
         : {}),
     });
   } catch (error) {
-    // The rules refuse a join past the cap; surface it as the upsell, not a crash.
-    if (isPermissionDenied(error)) throw new SquadLimitError('squad-full', fullMessage);
+    if (isPermissionDenied(error)) throw new Error(CANNOT_JOIN);
     throw error;
   }
   return squadRef.id;
@@ -388,14 +397,21 @@ export async function leaveSquad(
     await updateDoc(ref, { isActive: false, memberLocations: deleteField() });
     await deleteSquadPin(ref);
   } else {
-    await updateDoc(ref, {
-      members: arrayRemove(userId),
-      [`memberNames.${userId}`]: deleteField(),
-      [`memberPhotos.${userId}`]: deleteField(),
-      [`memberLocations.${userId}`]: deleteField(),
-      [`memberPushTokens.${userId}`]: deleteField(),
-    });
+    await updateDoc(ref, withoutMember(userId));
   }
+}
+
+const withoutMember = (uid: string) => ({
+  members: arrayRemove(uid),
+  [`memberNames.${uid}`]: deleteField(),
+  [`memberPhotos.${uid}`]: deleteField(),
+  [`memberLocations.${uid}`]: deleteField(),
+  [`memberPushTokens.${uid}`]: deleteField(),
+});
+
+/** Host only: takes someone out of the squad, and the rules then refuse them the PIN. */
+export async function removeSquadMember(squadId: string, uid: string): Promise<void> {
+  await updateDoc(doc(db, 'squads', squadId), { ...withoutMember(uid), removedUids: arrayUnion(uid) });
 }
 
 /** Best effort, never throws: kills an ended squad's PIN doc if it still points here. */

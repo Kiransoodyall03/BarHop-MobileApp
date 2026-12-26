@@ -20,6 +20,9 @@ import type { RootStackParamList } from '../navigation/AppNavigator';
 // component that calls it is only mounted when adsSupported is true.
 const useRewardedAd = adsModule?.useRewardedAd;
 
+/** False when a real build has no rewarded ad unit: its button would load forever. */
+export const canWatchAd = !adsSupported || !!REWARDED_AD_UNIT_ID;
+
 // ── The free-tier swipe economy ─────────────────────────────────────────────
 // Both halves live here, next to the modal that spends them, because this is
 // the screen where a free user meets the limit.
@@ -102,7 +105,7 @@ export default function OutOfSwipesModal({
             </LinearGradient>
           </Pressable>
 
-          {adsSupported ? (
+          {!canWatchAd ? null : adsSupported ? (
             <RewardedAdButton onEarned={onRewardEarned} />
           ) : (
             <SimulatedRewardedButton onEarned={onRewardEarned} />

@@ -17,6 +17,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
+import FoursquareCredit from './FoursquareCredit';
 import { getOpenStatus, WEEK_ORDER } from '../utils/openStatus';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { inkScrim, withAlpha, type ThemeColors } from '../theme/colors';
@@ -174,7 +175,7 @@ export default function VenueDetailsSheet({ venue, onClose, onLinkTap }: VenueDe
                   </View>
                   <Text style={styles.claimBody}>
                     Listing auto-generated from public place data. The owner can add photos,
-                    trading hours, offers and a custom card.
+                    trading hours and a custom card.
                   </Text>
                   <Pressable
                     style={styles.claimButton}
@@ -316,6 +317,7 @@ export default function VenueDetailsSheet({ venue, onClose, onLinkTap }: VenueDe
                   <Text style={styles.bodyText}>{venue.address || 'Address coming soon'}</Text>
                 </View>
               </Section>
+              {venue.autoCreated && <FoursquareCredit style={styles.credit} />}
             </ScrollView>
           </Animated.View>
         </View>
@@ -437,6 +439,8 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: colors.primary,
     },
     claimButtonText: { color: colors.onPrimary, fontSize: 14, fontWeight: '700' },
+
+    credit: { marginTop: 20 },
 
     section: { marginTop: 26 },
     sectionTitle: {

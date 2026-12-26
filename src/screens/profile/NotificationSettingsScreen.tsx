@@ -11,10 +11,12 @@ import { useTheme } from '../../theme/ThemeContext';
 import type { ConsumerProfile } from '../../types';
 import { LIVE } from '../../utils/liveFeatures';
 
-type Kind = keyof NonNullable<ConsumerProfile['notify']>;
+type Kind = keyof NonNullable<ConsumerProfile['notify']> | 'chat' | 'matches';
 type Row = { kind: Kind; icon: React.ComponentProps<typeof SwitchRow>['icon']; title: string; subtitle: string };
 
 const ROWS: Row[] = [
+  { kind: 'chat', icon: 'chatbubbles-outline', title: 'Squad chat', subtitle: 'New messages from your squad' },
+  { kind: 'matches', icon: 'beer-outline', title: 'Matches', subtitle: 'When you and a friend like the same place' },
   { kind: 'friends', icon: 'person-add-outline', title: 'Friend requests', subtitle: 'New requests, and when yours is accepted' },
   { kind: 'squad', icon: 'people-outline', title: 'Squad', subtitle: 'New members, and when you all match on a place' },
   { kind: 'photos', icon: 'heart-outline', title: 'Photos and likes', subtitle: "Friends' first photo of the night, and likes on yours" },
@@ -42,7 +44,7 @@ export default function NotificationSettingsScreen() {
   }, [refresh]);
 
   const off = !!permission && !permission.granted;
-  const notify = profile?.notify ?? {};
+  const notify: Partial<Record<Kind, boolean>> = profile?.notify ?? {};
 
   async function onPhoneSettings() {
     if (off && permission.canAskAgain && user) {
@@ -76,7 +78,7 @@ export default function NotificationSettingsScreen() {
           icon={off ? 'notifications-off-outline' : 'notifications-outline'}
           iconColor={off ? colors.accent : undefined}
           title={off ? 'Notifications are off' : 'Phone settings'}
-          subtitle={off ? 'Turn them on to hear from friends and your squad' : 'Chat, matches, camera alerts and sounds'}
+          subtitle={off ? 'Turn them on to hear from friends and your squad' : 'Sounds, banners and camera alerts'}
           onPress={onPhoneSettings}
         />
       </SettingsSection>

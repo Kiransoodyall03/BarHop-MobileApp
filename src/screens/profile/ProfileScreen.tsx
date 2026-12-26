@@ -21,7 +21,7 @@ export default function ProfileScreen({ navigation }: Props) {
   const { user, profile } = useAuth();
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
-  const { isPro, tier } = useConsumerSubscription();
+  const { isPro, showPro, tier } = useConsumerSubscription();
 
   const displayName =
     profile?.displayName ||
@@ -63,11 +63,13 @@ export default function ProfileScreen({ navigation }: Props) {
         </Pressable>
         <Text style={styles.name}>{displayName}</Text>
         {email ? <Text style={styles.email}>{email}</Text> : null}
-        <View style={[styles.tierBadge, isPro && styles.tierBadgePro]}>
-          <Text style={[styles.tierBadgeText, isPro && styles.tierBadgeTextPro]}>
-            {tier.toUpperCase()}
-          </Text>
-        </View>
+        {showPro && (
+          <View style={[styles.tierBadge, isPro && styles.tierBadgePro]}>
+            <Text style={[styles.tierBadgeText, isPro && styles.tierBadgeTextPro]}>
+              {tier.toUpperCase()}
+            </Text>
+          </View>
+        )}
       </View>
 
       <WrappedProfileSection />
@@ -94,7 +96,7 @@ export default function ProfileScreen({ navigation }: Props) {
         <SettingsRow
           icon="settings-outline"
           title="Account Settings"
-          subtitle="Subscription, location, appearance, privacy & log out"
+          subtitle={showPro ? 'Subscription, location, appearance, privacy & log out' : 'Location, appearance, privacy & log out'}
           onPress={() => navigation.navigate('AccountSettings')}
         />
       </SettingsSection>

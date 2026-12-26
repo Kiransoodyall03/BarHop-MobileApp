@@ -25,6 +25,7 @@ import LgbtqConsentSheet from '../components/LgbtqConsentSheet';
 import DeckBanner from '../components/DeckBanner';
 import DeckDebugOverlay from '../components/DeckDebugOverlay';
 import OutOfSwipesModal, {
+  canWatchAd,
   rollFreeSwipeBudget,
   SWIPES_PER_REWARD,
 } from '../ads/OutOfSwipesModal';
@@ -85,6 +86,7 @@ export default function SwipeScreen() {
     canRewind,
     hasAreaSelector,
     canTuneDeck,
+    showPro,
     upgradeCtaLabel,
   } = useConsumerSubscription();
   const deckConfig = useDeckConfig();
@@ -441,7 +443,7 @@ export default function SwipeScreen() {
           {/* Area picker — Pro. Hidden in squad mode: a squad's deck is the
               union of its members' districts and must stay identical for
               everyone, so one member re-pointing it would break consensus. */}
-          {!isInSquad && (
+          {!isInSquad && showPro && (
             <Pressable style={styles.filterButton} onPress={handleAreaPress}>
               <Ionicons
                 name={hasManualAreas ? 'location' : 'map-outline'}
@@ -456,18 +458,20 @@ export default function SwipeScreen() {
             </Pressable>
           )}
           {/* Tune my deck — Pro. Only reorders the deck, so it is safe in squads too. */}
-          <Pressable
-            style={styles.filterButton}
-            onPress={handleTunePress}
-            accessibilityRole="button"
-            accessibilityLabel="Tune my deck"
-          >
-            <Ionicons
-              name="color-wand-outline"
-              size={18}
-              color={deck.vibe ? colors.primaryText : colors.text}
-            />
-          </Pressable>
+          {showPro && (
+            <Pressable
+              style={styles.filterButton}
+              onPress={handleTunePress}
+              accessibilityRole="button"
+              accessibilityLabel="Tune my deck"
+            >
+              <Ionicons
+                name="color-wand-outline"
+                size={18}
+                color={deck.vibe ? colors.primaryText : colors.text}
+              />
+            </Pressable>
+          )}
           <Pressable style={styles.filterButton} onPress={() => setFiltersVisible(true)}>
             <Ionicons name="options-outline" size={18} color={colors.text} />
             {activeFilterCount > 0 && (
@@ -525,7 +529,9 @@ export default function SwipeScreen() {
           <Text style={styles.emptyEmoji}>🥃</Text>
           <Text style={styles.emptyTitle}>You&apos;re out of swipes</Text>
           <Text style={styles.emptySubtitle}>
-            Watch a quick ad for {SWIPES_PER_REWARD} more swipes, or go unlimited with Pro.
+            {canWatchAd
+              ? `Watch a quick ad for ${SWIPES_PER_REWARD} more swipes, or go unlimited with Pro.`
+              : 'Go unlimited with Pro.'}
           </Text>
           <Pressable style={styles.retryButton} onPress={() => setSwipesModalVisible(true)}>
             <Text style={styles.retryButtonText}>Get More Swipes</Text>
@@ -550,7 +556,7 @@ export default function SwipeScreen() {
           <Pressable style={styles.retryButton} onPress={deck.refresh}>
             <Text style={styles.retryButtonText}>Refresh</Text>
           </Pressable>
-          {lastSwiped && (
+          {lastSwiped && showPro && (
             <Pressable style={styles.rewindLink} onPress={handleRewind}>
               <Ionicons name="arrow-undo" size={16} color={colors.accent} />
               <Text style={styles.rewindLinkText}>Rewind last swipe</Text>
@@ -568,17 +574,19 @@ export default function SwipeScreen() {
           )}
           <View style={[styles.actions, { bottom: tabBarHeight + 12 }]}>
             {/* Pro Rewind — accent colour, visually distinct, disabled with no cache */}
-            <Pressable
-              style={[
-                styles.actionButton,
-                styles.actionRewind,
-                !lastSwiped && styles.actionDisabled,
-              ]}
-              onPress={handleRewind}
-              disabled={!lastSwiped}
-            >
-              <Ionicons name="arrow-undo" size={24} color={colors.accent} />
-            </Pressable>
+            {showPro && (
+              <Pressable
+                style={[
+                  styles.actionButton,
+                  styles.actionRewind,
+                  !lastSwiped && styles.actionDisabled,
+                ]}
+                onPress={handleRewind}
+                disabled={!lastSwiped}
+              >
+                <Ionicons name="arrow-undo" size={24} color={colors.accent} />
+              </Pressable>
+            )}
             <Pressable
               style={[styles.actionButton, styles.actionNope]}
               onPress={() => deckRef.current?.swipeLeft()}

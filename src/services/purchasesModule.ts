@@ -10,8 +10,9 @@
 // gracefully in the two cases where the SDK can't work:
 //   1. Expo Go / any build without the native module — require() throws.
 //   2. No RevenueCat key configured for this platform yet.
-// In both, `purchasesSupported` is false, the paywall shows an "unavailable"
-// state, and nothing crashes. Mirrors src/ads/adsModule.ts.
+// In both, `purchasesSupported` is false and the app hides every Pro upsell, the
+// paywall and the swipe limit (see useConsumerSubscription). Adding the key
+// brings them back. Mirrors src/ads/adsModule.ts.
 
 import { Platform } from 'react-native';
 

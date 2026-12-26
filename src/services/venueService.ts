@@ -67,11 +67,13 @@ const hasCoords = (v: VenueWithId): v is Located =>
  * Venues still without coordinates are excluded.
  */
 export async function fetchReachVenues(reach: Reach): Promise<VenueWithId[]> {
+  let stubError: unknown = null;
   const [owned, stubs] = await Promise.all([
     fetchPublishedVenues(),
-    // A stub failure must never take the deck down: owner venues are the baseline.
+    // A stub failure must not take the deck down while owner venues can fill it.
     fetchStubsForDistricts(reach.districtIds).catch((error): VenueWithId[] => {
       console.warn('[venueService] district stub fetch failed:', error);
+      stubError = error;
       return [];
     }),
   ]);
@@ -83,6 +85,8 @@ export async function fetchReachVenues(reach: Reach): Promise<VenueWithId[]> {
   const ownedInReach = owned
     .map((venue) => withStub(venue, stubByPlace.get(venue.placeId)))
     .filter((v): v is Located => hasCoords(v) && inReach(v));
+  // Nothing loaded at all: the connection screen, not "you've seen every spot".
+  if (stubError && !ownedInReach.length) throw stubError;
   return [...ownedInReach, ...stubs.filter((s) => !claimed.has(s.placeId) && hasCoords(s))];
 }
 
@@ -103,13 +107,9 @@ function withStub(venue: VenueWithId, stub: VenueWithId | undefined): VenueWithI
     : { ...venue, trusted, latitude: stub.latitude, longitude: stub.longitude };
 }
 
-/** The district index plus reach.computeReach. An unreadable index degrades to none. */
+/** The district index plus reach.computeReach. Throws when no index, saved or live, can be read. */
 export async function loadReach(input: Omit<ReachInput, 'districts'>): Promise<Reach> {
-  const districts = await fetchAllDistricts().catch((error) => {
-    console.warn('[venueService] district index fetch failed:', error);
-    return [];
-  });
-  return computeReach({ ...input, districts });
+  return computeReach({ ...input, districts: await fetchAllDistricts() });
 }
 
 /** IDs of venues the user right-swiped — solo itinerary candidates. */

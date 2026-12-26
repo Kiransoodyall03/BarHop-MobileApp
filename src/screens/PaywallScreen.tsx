@@ -162,7 +162,7 @@ export default function PaywallScreen({ navigation }: Props) {
         </Pressable>
 
         <Text style={styles.heading}>BarHop Pro</Text>
-        <Text style={styles.subheading}>Own the night. No ads, no limits.</Text>
+        <Text style={styles.subheading}>Own the night. No ads, unlimited swipes.</Text>
 
         {/* Billing period toggle — annual first, it's the better deal. */}
         {!unavailable && (

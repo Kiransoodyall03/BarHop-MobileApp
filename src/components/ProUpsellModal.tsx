@@ -32,7 +32,7 @@ interface ProUpsellModalProps {
 export default function ProUpsellModal({
   visible,
   title = 'That’s a Pro feature',
-  message = 'BarHop Pro unlocks unlimited planning, no ads, and more.',
+  message = 'BarHop Pro unlocks longer plans, no ads, and more.',
   limitMessage,
   ctaLabel = 'Upgrade to Pro',
   onClose,

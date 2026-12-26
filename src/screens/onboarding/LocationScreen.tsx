@@ -4,7 +4,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import OnboardingScaffold from './OnboardingScaffold';
 import { useOnboarding } from './OnboardingContext';
 import { useAuth } from '../../context/AuthContext';
-import { captureLocation, updateProfile } from '../../services/profileService';
+import { captureLocation } from '../../services/profileService';
 import { useThemedStyles } from '../../theme/ThemeContext';
 import type { ThemeColors } from '../../theme/colors';
 import type { OnboardingStackParamList } from '../../navigation/OnboardingNavigator';
@@ -14,6 +14,7 @@ type Props = NativeStackScreenProps<OnboardingStackParamList, 'LocationPermissio
 const BENEFITS = [
   { icon: '📍', text: 'See bars and clubs near you first' },
   { icon: '🔥', text: 'Catch what’s buzzing in your area tonight' },
+  { icon: '👥', text: 'Your squad can see where you are while you’re using the app' },
   { icon: '🕐', text: 'Only while you’re using the app, unless you turn on automatic nights later' },
 ];
 
@@ -51,23 +52,13 @@ export default function LocationScreen(_props: Props) {
     await finishOnboarding();
   }
 
-  async function handleSkip() {
-    if (user) {
-      updateProfile(user.uid, { locationPermission: 'skipped' }).catch((error) =>
-        console.warn('[LocationScreen] could not record skip:', error)
-      );
-    }
-    await finishOnboarding();
-  }
-
   return (
     <OnboardingScaffold
       step={3}
       title="Find venues near you"
       subtitle="BarHop works best when it knows what’s around you."
-      continueLabel="Enable Location"
+      // Apple rejects a "Skip" or "Enable" button before its own permission prompt (5.1.1).
       onContinue={handleEnable}
-      onSkip={handleSkip}
       submitting={submitting || requesting}
     >
       <View style={styles.iconCircle}>
@@ -80,7 +71,7 @@ export default function LocationScreen(_props: Props) {
         </View>
       ))}
       <Text style={styles.privacyNote}>
-        We ask for permission with the next dialog. You can change this anytime from your
+        Next, your phone asks if BarHop can use your location. You can say no, and change this anytime from your
         Profile or device Settings.
       </Text>
     </OnboardingScaffold>

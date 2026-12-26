@@ -2,13 +2,17 @@
 // the Google Play prominent disclosure: it must name location, say "when the
 // app is closed", name both uses, and appear before the system prompt.
 import React, { useState } from 'react';
-import { ActivityIndicator, AppState, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { inkScrim, type ThemeColors } from '../theme/colors';
 import { ensurePreciseLocation, onAppActive } from '../services/visitService';
+
+// Apple rejects a way out, or an "allow" style button, before its own permission
+// prompt (5.1.1). Google Play wants the user to be able to say no here.
+const CAN_DECLINE = Platform.OS !== 'ios';
 
 export const WRAPPED_ASKED_KEY = 'barhop.wrappedAsked';
 
@@ -63,17 +67,18 @@ export default function WrappedLocationSheet({ visible, onDone }: WrappedLocatio
         <View style={styles.sheet}>
           <View style={styles.header}>
             <Text style={styles.title} accessibilityRole="header">Build your year in nightlife</Text>
-            <Pressable onPress={() => finish(false)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
-              <Ionicons name="close" size={22} color={colors.textMuted} />
-            </Pressable>
+            {CAN_DECLINE ? (
+              <Pressable onPress={() => finish(false)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
+                <Ionicons name="close" size={22} color={colors.textMuted} />
+              </Pressable>
+            ) : null}
           </View>
           <Text style={styles.body}>
             BarHop collects your location, including when the app is closed or not in use, to
             notice when you spend 15 minutes or more at a bar.
           </Text>
           <Text style={styles.body}>
-            We use it for two things: recording those nights for your morning-after card and your
-            monthly and yearly Wrapped, and unlocking photo posts at the venue you're at.
+            We use it for two things: recording those nights for your recap cards, and unlocking photo posts at the venue you're at.
           </Text>
           <Text style={styles.body}>
             Automatic nights never store where you are, only which listed venue you visited and when.
@@ -86,16 +91,18 @@ export default function WrappedLocationSheet({ visible, onDone }: WrappedLocatio
             disabled={busy}
             accessibilityRole="button"
           >
-            {busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.primaryText}>Turn on automatic nights</Text>}
+            {busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.primaryText}>{CAN_DECLINE ? 'Turn on automatic nights' : 'Continue'}</Text>}
           </Pressable>
-          <Pressable
-            style={({ pressed }) => [styles.secondary, pressed && styles.dim]}
-            onPress={() => finish(false)}
-            disabled={busy}
-            accessibilityRole="button"
-          >
-            <Text style={styles.secondaryText}>Not now, I'll check in myself</Text>
-          </Pressable>
+          {CAN_DECLINE ? (
+            <Pressable
+              style={({ pressed }) => [styles.secondary, pressed && styles.dim]}
+              onPress={() => finish(false)}
+              disabled={busy}
+              accessibilityRole="button"
+            >
+              <Text style={styles.secondaryText}>Not now, I'll check in myself</Text>
+            </Pressable>
+          ) : null}
         </View>
       </View>
     </Modal>

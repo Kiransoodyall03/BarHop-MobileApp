@@ -1,7 +1,6 @@
-// Google Sign-In is Android only (see src/services/googleSignin.ts). This keeps it
-// out of the iPhone app AND out of React Native's generated component list. Excluding
-// it only through expo.autolinking left a missing class in that list, and the app
-// crashed at launch (build 5).
+// Google Sign-In is Android only (see src/services/googleSignin.ts) and needs excluding
+// twice: here, or its missing button class crashes the iPhone app at launch (build 5),
+// and in package.json expo.autolinking, or its Expo adapter breaks pod install.
 module.exports = {
   dependencies: {
     '@react-native-google-signin/google-signin': { platforms: { ios: null } },

@@ -16,10 +16,12 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 import Avatar from '../components/Avatar';
+import LinkedVenueCard from '../components/LinkedVenueCard';
 import ProUpsellModal from '../components/ProUpsellModal';
 import { useAuth } from '../context/AuthContext';
 import { useSquad } from '../context/SquadContext';
 import { useConsumerSubscription } from '../hooks/useConsumerSubscription';
+import { useLinkedVenues } from '../hooks/useLinkedVenues';
 import { confirmed } from '../services/memoryService';
 import { removeSquadMember, SquadLimitError } from '../services/squadService';
 import { describeFirebaseError } from '../utils/firebaseErrors';
@@ -35,7 +37,8 @@ export default function SquadScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const tabBarHeight = useBottomTabBarHeight();
   const { user } = useAuth();
-  const { squad, squadId, mySquads, restoring, isHost, create, join, switchTo } = useSquad();
+  const { squad, squadId, mySquads, restoring, isHost, matchedVenueIds, create, join, switchTo } = useSquad();
+  const { venues: matched } = useLinkedVenues(matchedVenueIds, squad?.deckDistrictIds);
   const rootNav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { upgradeCtaLabel } = useConsumerSubscription();
   const { colors } = useTheme();
@@ -184,6 +187,25 @@ export default function SquadScreen({ navigation }: Props) {
           })}
           {memberIds.length === 1 && (
             <Text style={styles.waitingText}>Waiting for friends to join…</Text>
+          )}
+        </View>
+
+        <View style={styles.memberCard}>
+          <Text style={styles.memberHeading}>Matched venues · {matchedVenueIds.length}</Text>
+          {matchedVenueIds.length === 0 ? (
+            <Text style={styles.waitingText}>When everyone says yes to the same place, it lands here.</Text>
+          ) : (
+            <View style={styles.matchList}>
+              {matchedVenueIds.map((venueId) => (
+                <LinkedVenueCard
+                  key={venueId}
+                  row
+                  venueId={venueId}
+                  venue={matched[venueId]}
+                  onPress={() => rootNav.navigate('Venue', { venueId, squadId: squadId ?? undefined })}
+                />
+              ))}
+            </View>
           )}
         </View>
 
@@ -518,6 +540,7 @@ const createStyles = (colors: ThemeColors) =>
       padding: 18,
       marginBottom: 24,
     },
+    matchList: { gap: 10 },
     memberHeading: {
       color: colors.textMuted,
       fontSize: 13,

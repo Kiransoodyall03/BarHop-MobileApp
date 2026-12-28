@@ -16,6 +16,7 @@ import TutorialScreen from '../tutorial/TutorialScreen';
 import OnboardingNavigator from './OnboardingNavigator';
 import MainTabs, { type MainTabsParamList } from './MainTabs';
 import SquadChatScreen from '../screens/SquadChatScreen';
+import VenueScreen from '../screens/VenueScreen';
 import CaptureScreen from '../screens/CaptureScreen';
 import StoryScreen from '../screens/StoryScreen';
 import LeaderboardScreen from '../screens/LeaderboardScreen';
@@ -36,6 +37,8 @@ export type RootStackParamList = {
   // The same walkthrough, reopened from Profile. Finishing it just closes it.
   TutorialReplay: undefined;
   SquadChat: { squadId: string };
+  // squadId: swipe on it for that squad. Without one the card is view-only.
+  Venue: { venueId: string; squadId?: string };
   // Memory Map + Wrapped. These params are the slice contract: change them
   // only by agreement (MEMORY_MAP_WRAPPED_PLAN.md, Two-developer slices).
   Capture: { venueKey: string };
@@ -91,6 +94,8 @@ export default function AppNavigator() {
           <>
             <Stack.Screen name="Main" component={MainTabs} />
             <Stack.Screen name="SquadChat" component={SquadChatScreen} />
+            {/* Gestures off: a horizontal swipe is a yes or a no here. */}
+            <Stack.Screen name="Venue" component={VenueScreen} options={{ gestureEnabled: false }} />
             <Stack.Screen
               name="Capture"
               component={CaptureScreen}

@@ -219,6 +219,9 @@ async function main() {
   await expect('Pro member sends a non-GIPHY gifUrl', false, () =>
     addDoc(msgs(host.db), msg(host.uid, { ...gif, gifUrl: 'https://media.giphy.com.evil.test/x.gif' }))
   );
+  await expect('free member shares a venue', true, () =>
+    addDoc(msgs(joiner.db), msg(joiner.uid, { text: '', venueId: 'stub:abc', venueName: 'Bar' }))
+  );
   await expect('venueName over 120 chars', false, () =>
     addDoc(msgs(joiner.db), msg(joiner.uid, { venueId: 'v1', venueName: 'x'.repeat(121) }))
   );

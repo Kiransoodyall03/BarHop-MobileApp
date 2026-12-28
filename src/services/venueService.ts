@@ -8,6 +8,7 @@ import {
   isValidHours,
   lookupStubs,
   NO_HOURS,
+  stubVenueId,
 } from './districtService';
 import { REACH_KM } from '../deck/config';
 import { computeReach } from '../deck/reach';
@@ -141,4 +142,36 @@ export async function fetchVenuesByIds(ids: string[]): Promise<VenueWithId[]> {
     .map((snap) => ({ id: snap.id, ...(snap.data() as Venue) }));
 
   return [...owned, ...stubs];
+}
+
+/**
+ * Venues someone else pointed at (squad chat, matches), keyed by the id asked
+ * for. null = not on BarHop anymore. Unlike fetchVenuesByIds this also finds
+ * stubs this phone was never dealt (from the squad's districts), and follows a
+ * stub to the venue its owner has since claimed. Throws when offline.
+ */
+export async function fetchLinkedVenues(
+  ids: string[],
+  districtIds: string[]
+): Promise<Record<string, VenueWithId | null>> {
+  const [owned, stubs] = await Promise.all([
+    fetchPublishedVenues(),
+    ids.some(isStubVenueId) ? fetchStubsForDistricts(districtIds) : [],
+  ]);
+  const found = await Promise.all(
+    ids.map(
+      async (id) =>
+        owned.find((v) => v.id === id || (v.placeId && stubVenueId(v.placeId) === id)) ??
+        stubs.find((v) => v.id === id) ??
+        // Published since the list was cached, or a stub remembered on this phone.
+        fetchVenuesByIds([id]).then(
+          ([venue]) => venue ?? null,
+          (error) => {
+            if (error?.code === 'unavailable') throw error;
+            return null; // the rules refuse deleted and unpublished venues
+          }
+        )
+    )
+  );
+  return Object.fromEntries(ids.map((id, i) => [id, found[i]]));
 }

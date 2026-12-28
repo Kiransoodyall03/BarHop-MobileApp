@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -11,6 +11,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '../firebase/config';
 import { AD_REQUEST, adsModule, adsSupported, REWARDED_AD_UNIT_ID } from './adsModule';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { inkScrim, type ThemeColors } from '../theme/colors';
@@ -38,8 +40,8 @@ export const canWatchAd = !adsSupported || !!REWARDED_AD_UNIT_ID;
 export const MIN_FREE_SWIPES_PER_SESSION = 45;
 export const MAX_FREE_SWIPES_PER_SESSION = 55;
 
-/** One session's swipe allowance. Call once per session, not per render. */
-export function rollFreeSwipeBudget(): number {
+/** One session's swipe allowance. */
+function rollFreeSwipeBudget(): number {
   const span = MAX_FREE_SWIPES_PER_SESSION - MIN_FREE_SWIPES_PER_SESSION + 1;
   return MIN_FREE_SWIPES_PER_SESSION + Math.floor(Math.random() * span);
 }
@@ -50,6 +52,31 @@ export function rollFreeSwipeBudget(): number {
  * amount they get back has to be predictable to feel like a fair trade.
  */
 export const SWIPES_PER_REWARD = 25;
+
+// One budget for the whole session, so swipes on a venue opened from chat count
+// against the same limit as the deck. Re-rolled when the account changes.
+let remainingSwipes = rollFreeSwipeBudget();
+const budgetListeners = new Set<() => void>();
+
+function setRemainingSwipes(next: number): void {
+  remainingSwipes = next;
+  budgetListeners.forEach((listener) => listener());
+}
+
+onAuthStateChanged(auth, () => setRemainingSwipes(rollFreeSwipeBudget()));
+
+export const spendSwipe = () => setRemainingSwipes(Math.max(0, remainingSwipes - 1));
+export const grantRewardSwipes = () => setRemainingSwipes(remainingSwipes + SWIPES_PER_REWARD);
+
+export function useRemainingSwipes(): number {
+  return useSyncExternalStore(
+    (listener) => {
+      budgetListeners.add(listener);
+      return () => budgetListeners.delete(listener);
+    },
+    () => remainingSwipes
+  );
+}
 
 interface OutOfSwipesModalProps {
   visible: boolean;

@@ -66,11 +66,14 @@ export default function VenueCard({
   venue,
   chip,
   onMediaTap,
+  hideSwipeHint = false,
 }: {
   venue: VenueWithId;
   chip?: ReasonChip | null;
   /** A tap that cycled the photo or video. */
   onMediaTap?: () => void;
+  /** Outside a deck there is no swipe-up. */
+  hideSwipeHint?: boolean;
 }) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -125,10 +128,12 @@ export default function VenueCard({
       </View>
 
       <View style={styles.bottomArea} pointerEvents="none">
-        <View style={styles.swipeHint}>
-          <Ionicons name="chevron-up" size={16} color="rgba(255,255,255,0.75)" />
-          <Text style={styles.swipeHintText}>Swipe up for details</Text>
-        </View>
+        {!hideSwipeHint && (
+          <View style={styles.swipeHint}>
+            <Ionicons name="chevron-up" size={16} color="rgba(255,255,255,0.75)" />
+            <Text style={styles.swipeHintText}>Swipe up for details</Text>
+          </View>
+        )}
 
         <LinearGradient
           // Photo scrim stays dark in both themes — overlay text is always white.

@@ -28,6 +28,7 @@ import {
   type Squad,
   type SquadWithId,
   type StoredLocation,
+  type SwipeDirection,
   type VenueFilters,
 } from '../types';
 
@@ -525,6 +526,44 @@ export async function fetchSquadSeen(userId: string, squadId: string): Promise<s
     warnSeen(error);
     return null;
   }
+}
+
+/** What this member already said about a venue in this squad; null when they haven't swiped on it. */
+export function squadChoice(
+  squad: Squad,
+  seen: string[] | null,
+  venueId: string,
+  userId: string
+): SwipeDirection | null {
+  if (squad.likes?.[venueId]?.includes(userId)) return 'right';
+  return seen?.includes(venueId) ? 'left' : null;
+}
+
+/** Whether this member's yes would be the last one the squad needs. */
+export function completesMatch(squad: Squad, venueId: string, userId: string): boolean {
+  const likes = { ...squad.likes, [venueId]: [...(squad.likes?.[venueId] ?? []), userId] };
+  return isVenueMatched({ ...squad, likes }, venueId);
+}
+
+export interface OffDeckSwipe {
+  squadId: string;
+  venueId: string;
+  /** It completed a match, which the venue screen has already celebrated. */
+  matched: boolean;
+}
+
+const offDeckListeners = new Set<(swipe: OffDeckSwipe) => void>();
+
+/** Squad swipes made outside the deck (a venue opened from chat); returns the unsubscribe. */
+export function onOffDeckSwipe(listener: (swipe: OffDeckSwipe) => void): () => void {
+  offDeckListeners.add(listener);
+  return () => {
+    offDeckListeners.delete(listener);
+  };
+}
+
+export function announceOffDeckSwipe(swipe: OffDeckSwipe): void {
+  offDeckListeners.forEach((listener) => listener(swipe));
 }
 
 /** Live-location tick for the ACTIVE squad only — see StoredLocation on Squad. */

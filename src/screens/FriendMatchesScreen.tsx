@@ -11,7 +11,8 @@ import {
 } from 'react-native';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import Avatar from '../components/Avatar';
 import ProUpsellModal from '../components/ProUpsellModal';
 import FoursquareCredit from '../components/FoursquareCredit';
@@ -25,6 +26,7 @@ import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import type { ThemeColors } from '../theme/colors';
 import { friendUidOf, type VenueWithId } from '../types';
 import type { FriendsStackParamList } from '../navigation/MainTabs';
+import type { RootStackParamList } from '../navigation/AppNavigator';
 
 type Props = NativeStackScreenProps<FriendsStackParamList, 'FriendMatches'>;
 
@@ -38,6 +40,7 @@ type Props = NativeStackScreenProps<FriendsStackParamList, 'FriendMatches'>;
 export default function FriendMatchesScreen({ route }: Props) {
   const { friendUid, friendName } = route.params;
   const { user } = useAuth();
+  const rootNav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { squadId, isInSquad } = useSquad();
   const { matchesWith, matchesByVenue, friends } = useFriends();
   const { maxItineraryStops, upgradeCtaLabel } = useConsumerSubscription();
@@ -141,7 +144,13 @@ export default function FriendMatchesScreen({ route }: Props) {
             const others = alsoLikedBy(venue.id);
             const added = addedIds.has(venue.id);
             return (
-              <View key={venue.id} style={styles.card}>
+              <Pressable
+                key={venue.id}
+                style={({ pressed }) => [styles.card, pressed && styles.dim]}
+                onPress={() => rootNav.navigate('Venue', { venueId: venue.id })}
+                accessibilityRole="button"
+                accessibilityLabel={`${venue.name}, view details`}
+              >
                 {venue.images?.[0] ? (
                   <Image source={{ uri: venue.images[0] }} style={styles.thumb} />
                 ) : (
@@ -167,6 +176,8 @@ export default function FriendMatchesScreen({ route }: Props) {
                   style={[styles.addButton, added && styles.addButtonDone]}
                   onPress={() => handleAddToPlan(venue)}
                   disabled={added || addingId === venue.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Add ${venue.name} to your plan`}
                 >
                   {addingId === venue.id ? (
                     <ActivityIndicator size="small" color={colors.onPrimary} />
@@ -178,7 +189,7 @@ export default function FriendMatchesScreen({ route }: Props) {
                     />
                   )}
                 </Pressable>
-              </View>
+              </Pressable>
             );
           })
         )}
@@ -213,6 +224,7 @@ const createStyles = (colors: ThemeColors) =>
       padding: 12,
       marginBottom: 12,
     },
+    dim: { opacity: 0.6 },
     thumb: { width: 52, height: 52, borderRadius: 12 },
     thumbFallback: {
       backgroundColor: colors.surfaceLight,

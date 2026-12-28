@@ -26,8 +26,10 @@ import DeckBanner from '../components/DeckBanner';
 import DeckDebugOverlay from '../components/DeckDebugOverlay';
 import OutOfSwipesModal, {
   canWatchAd,
-  rollFreeSwipeBudget,
+  grantRewardSwipes,
+  spendSwipe,
   SWIPES_PER_REWARD,
+  useRemainingSwipes,
 } from '../ads/OutOfSwipesModal';
 import { useAuth } from '../context/AuthContext';
 import { useSquad } from '../context/SquadContext';
@@ -38,12 +40,11 @@ import { useDeckSession } from '../hooks/useDeckSession';
 import {
   recordSwipe,
   recordVenueClickThrough,
-  recordSquadSwipeActivity,
+  recordSquadDeckSwipe,
   undoSwipeRecord,
 } from '../services/swipeService';
 import {
-  addSquadSeen,
-  recordSquadSwipe,
+  onOffDeckSwipe,
   removeSquadLike,
   removeSquadSeen,
   updateSquadFilters,
@@ -137,11 +138,7 @@ export default function SwipeScreen() {
   // Venue swipes decrement it (solo AND squad); ad-card dismissals never do.
   // Pro: unlimited. The budget and the per-ad reward both live in
   // OutOfSwipesModal, which is where a free user meets the limit.
-  //
-  // Rolled via a lazy initializer, so the 45–55 draw happens ONCE when the tab
-  // first mounts. Passing rollFreeSwipeBudget() instead would re-roll on every
-  // render and hand the user a different budget mid-session.
-  const [remainingSwipes, setRemainingSwipes] = useState(rollFreeSwipeBudget);
+  const remainingSwipes = useRemainingSwipes();
   const [swipesModalVisible, setSwipesModalVisible] = useState(false);
   const outOfSwipes = !hasUnlimitedSwipes && remainingSwipes <= 0;
 
@@ -177,10 +174,6 @@ export default function SwipeScreen() {
   // Set only for SOLO friend matches, where the headcount is me + the friends
   // who already liked it rather than the squad's size.
   const [friendMatchCount, setFriendMatchCount] = useState(0);
-  // Venues whose details sheet has already been counted this session. Without
-  // this, swiping up on the same card repeatedly inflates the owner's "Profile
-  // Expansions" KPI into meaninglessness.
-  const countedClickThroughsRef = useRef<Set<string>>(new Set());
   // Venues whose friend-match celebration has already fired this session. A
   // rewind followed by a second right-swipe on the same venue would otherwise
   // replay the modal and re-push every friend who matched on the first one.
@@ -213,14 +206,20 @@ export default function SwipeScreen() {
     }
   }, [squadId, squad, matchedVenueIds, venueById, anchorMatch]);
 
+  // A match completed on the venue screen was celebrated there.
+  useEffect(
+    () =>
+      onOffDeckSwipe((swipe) => {
+        if (swipe.matched && swipe.squadId === squadId) seenMatchesRef.current.add(swipe.venueId);
+      }),
+    [squadId]
+  );
+
   // Opening the details sheet IS the "profile expansion" the B2B dashboard
-  // reports. Counted once per venue per session, and never allowed to block the
-  // sheet from opening.
+  // reports. Never allowed to block the sheet from opening.
   function openVenueDetails(venue: VenueWithId) {
     setDetailsVenue(venue);
     deck.openDetails(venue);
-    if (countedClickThroughsRef.current.has(venue.id)) return;
-    countedClickThroughsRef.current.add(venue.id);
     void recordVenueClickThrough(venue.id);
   }
 
@@ -252,14 +251,7 @@ export default function SwipeScreen() {
 
       // Fire-and-forget: the gesture must never wait on the network.
       if (isInSquad && squadId) {
-        // Venue analytics still count squad activity; personal history doesn't.
-        recordSquadSwipeActivity(venue.id, direction).catch(onWriteError);
-        if (direction === 'right') {
-          // The listener effect above raises the match modal for everyone.
-          recordSquadSwipe(squadId, venue.id, user.uid).catch(onWriteError);
-        }
-        // Separate, never awaited before or batched with the writes above.
-        addSquadSeen(user.uid, squadId, venue.id);
+        recordSquadDeckSwipe(squadId, venue.id, user.uid, direction).catch(onWriteError);
       } else {
         // Solo right-swipes feed friend matching, but ONLY under the explicit
         // opt-in. Squad swipes never do (see the branch above): a group
@@ -289,9 +281,7 @@ export default function SwipeScreen() {
       }
 
       // Free-tier budget (venue swipes only); Pro/Elite are unlimited.
-      if (!hasUnlimitedSwipes) {
-        setRemainingSwipes((current) => Math.max(0, current - 1));
-      }
+      if (!hasUnlimitedSwipes) spendSwipe();
     },
     [
       deckOnSwiped,
@@ -665,7 +655,7 @@ export default function SwipeScreen() {
         visible={swipesModalVisible}
         onClose={() => setSwipesModalVisible(false)}
         onRewardEarned={() => {
-          setRemainingSwipes((current) => current + SWIPES_PER_REWARD);
+          grantRewardSwipes();
           setSwipesModalVisible(false);
         }}
       />

@@ -10,10 +10,11 @@ const docs = new Map<string, unknown>(); // 'collection/id' -> data
 const failing = new Set<string>();
 const updates: { path: string; data: Record<string, any> }[] = [];
 let updateError: { code: string } | null = null;
+const published = [{ id: 'v1', placeId: 'claimed', name: 'Claimed' }];
 
 const read = async (ref: string) => {
   if (failing.has(ref)) throw Object.assign(new Error('read failed'), { code: ref.startsWith('squads/') ? 'permission-denied' : 'unavailable' });
-  return { exists: () => docs.has(ref), data: () => docs.get(ref) };
+  return { id: ref.split('/').pop(), exists: () => docs.has(ref), data: () => docs.get(ref) };
 };
 const fakes: Record<string, unknown> = {
   'firebase/firestore': {
@@ -22,7 +23,10 @@ const fakes: Record<string, unknown> = {
     query: (name: string) => name,
     where: () => null,
     getDoc: read,
-    getDocs: async () => ({ size: 0, empty: true, docs: [], metadata: { fromCache: false } }),
+    getDocs: async (name: string) => {
+      const rows = name === 'venues' ? published : [];
+      return { size: rows.length, empty: !rows.length, docs: rows.map((r) => ({ id: r.id, data: () => r })), metadata: { fromCache: false } };
+    },
     updateDoc: async (path: string, data: Record<string, any>) => {
       if (updateError) throw updateError;
       updates.push({ path, data });
@@ -52,8 +56,8 @@ const threw = (p: Promise<unknown>): Promise<any> => p.then(() => null, (e) => e
 
 async function main() {
   const { fetchStubsForDistricts, lookupStubs, clearDistrictCache } = require('../../src/services/districtService');
-  const { fetchReachVenues } = require('../../src/services/venueService');
-  const { joinSquad, removeSquadMember } = require('../../src/services/squadService');
+  const { fetchReachVenues, fetchLinkedVenues } = require('../../src/services/venueService');
+  const { completesMatch, joinSquad, removeSquadMember, squadChoice } = require('../../src/services/squadService');
   const ids = async (d: string[]) => (await fetchStubsForDistricts(d)).map((v: { placeId: string }) => v.placeId).join();
 
   docs.set('districtVenues/near', { venues: [stub('n1')] });
@@ -77,6 +81,22 @@ async function main() {
   await ids(['home', 'away']);
   const kept = await lookupStubs(['stub:home0', 'stub:home49', 'stub:away1199']);
   check('directory: the nearest district survives the trim', kept.map((v: { placeId: string }) => v.placeId).join() === 'home0,home49');
+
+  // Venues shared in chat, on a phone that was never dealt them.
+  docs.set('districtVenues/shared', { venues: [stub('theirs'), stub('claimed')] });
+  docs.set('venues/hidden', { published: false });
+  docs.set('venues/new', { published: true, name: 'New' });
+  const linked = await fetchLinkedVenues(['v1', 'stub:claimed', 'stub:theirs', 'stub:nowhere', 'gone', 'hidden', 'new'], ['shared']);
+  check('linked: resolves live venues, follows a claimed stub, nulls the rest',
+    Object.values(linked).map((v) => (v as { id: string } | null)?.id ?? 'null').join() === 'v1,v1,stub:theirs,null,null,null,new', JSON.stringify(linked));
+  failing.add('venues/offline');
+  check('linked: offline is an error, not "gone"', !!(await threw(fetchLinkedVenues(['offline'], []))));
+
+  const squad = { members: ['a', 'b'], likes: { v: ['a'], w: ['a', 'left'] } };
+  check('choice: a yes, a no, and not swiped yet',
+    [squadChoice(squad, ['v'], 'v', 'a'), squadChoice(squad, ['v'], 'v', 'b'), squadChoice(squad, [], 'v', 'b'), squadChoice(squad, null, 'v', 'b')].join() === 'right,left,,');
+  check('match: the last yes completes it, an ex-member does not',
+    completesMatch(squad, 'v', 'b') && !completesMatch({ ...squad, members: ['a', 'b', 'c'] }, 'w', 'b') && !completesMatch(squad, 'x', 'a'));
 
   await removeSquadMember('s1', 'bad');
   const write = updates[0];

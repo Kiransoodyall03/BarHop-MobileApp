@@ -15,7 +15,7 @@ import { useConsumerSubscription } from './useConsumerSubscription';
 import { useFreshLocation } from './useFreshLocation';
 import { fetchReachVenues, loadReach } from '../services/venueService';
 import { fetchSwipeHistory } from '../services/swipeService';
-import { ensureDeckDistricts, fetchSquadSeen } from '../services/squadService';
+import { ensureDeckDistricts, fetchSquadSeen, onOffDeckSwipe } from '../services/squadService';
 import { itineraryKeyFor, listenToItinerary, onStopAdded } from '../services/itineraryService';
 import { getPopularity, loadPopularity } from '../services/popularityService';
 import { useDeckConfig } from '../services/deckConfigService';
@@ -511,6 +511,15 @@ export function useDeckSession({ filters, focused, paused = false }: UseDeckSess
       applyItineraryAnchor();
     });
   }, [uid, mode, squadId, applyItineraryAnchor]);
+
+  // Swiped on from chat: rebuild, or a card already dealt could be swiped (and counted) twice.
+  useEffect(
+    () =>
+      onOffDeckSwipe(({ squadId: swipedIn }) => {
+        if (swipedIn === liveRef.current.squadId) setRefreshNonce((n) => n + 1);
+      }),
+    []
+  );
 
   // Itinerary adds feed taste (squad adds give an empty delta); no deck rewind undoes them.
   useEffect(

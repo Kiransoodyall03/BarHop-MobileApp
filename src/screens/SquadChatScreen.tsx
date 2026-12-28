@@ -30,10 +30,10 @@ import {
 } from '../services/chatService';
 import { setOpenChat } from '../services/pushService';
 import ChatTray from '../components/ChatTray';
-import FoursquareCredit from '../components/FoursquareCredit';
+import LinkedVenueCard from '../components/LinkedVenueCard';
 import ProUpsellModal from '../components/ProUpsellModal';
 import { useConsumerSubscription } from '../hooks/useConsumerSubscription';
-import { isStubVenueId } from '../services/districtService';
+import { useLinkedVenues } from '../hooks/useLinkedVenues';
 import { findSticker } from '../chat/stickers';
 import { BUBBLE_STYLES, DEFAULT_BUBBLE, bubbleColors } from '../chat/bubbles';
 import { GIPHY_ENABLED, type Gif } from '../chat/giphy';
@@ -125,6 +125,10 @@ export default function SquadChatScreen({ navigation, route }: Props) {
     });
 
   const blocked = profile?.blockedUids ?? [];
+  const { venues } = useLinkedVenues(
+    messages.flatMap((m) => (m.venueId && !blocked.includes(m.senderId) ? [m.venueId] : [])),
+    squad?.deckDistrictIds
+  );
 
   const report = (message: SquadMessage) => {
     if (!user) return;
@@ -190,6 +194,19 @@ export default function SquadChatScreen({ navigation, route }: Props) {
           {sticker?.label ? <Text style={styles.stickerCaption}>{sticker.label}</Text> : null}
         </View>
       );
+    } else if (item.venueId) {
+      const { venueId } = item;
+      body = (
+        <>
+          <LinkedVenueCard
+            venueId={venueId}
+            name={item.venueName}
+            venue={venues[venueId]}
+            onPress={() => navigation.navigate('Venue', { venueId, squadId })}
+          />
+          {item.text ? <Text style={styles.text}>{item.text}</Text> : null}
+        </>
+      );
     } else {
       body = (
         <View
@@ -248,7 +265,6 @@ export default function SquadChatScreen({ navigation, route }: Props) {
         )}
       </View>
 
-      {squad && messages.some((m) => m.venueId && isStubVenueId(m.venueId)) ? <FoursquareCredit style={styles.credit} /> : null}
       {!squad ? (
         <Text style={styles.empty}>This squad has ended, or you're no longer in it.</Text>
       ) : (
@@ -358,7 +374,6 @@ function createStyles(colors: ThemeColors) {
       borderBottomColor: colors.border,
     },
     title: { color: colors.text, fontSize: 17, fontWeight: '700' },
-    credit: { textAlign: 'center' },
     headerGap: { width: 24 }, // keeps the title centred
     list: { padding: 16, gap: 8, flexGrow: 1 },
     row: { alignItems: 'flex-start', maxWidth: '80%' },

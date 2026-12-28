@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from '../firebase/config';
 import { isStubVenueId } from './districtService';
+import { addSquadSeen, recordSquadSwipe } from './squadService';
 import {
   applyWriteToHistory,
   historyFrom,
@@ -195,7 +196,7 @@ function skipAnalytics(venueId: string): boolean {
  * squad sessions must not pollute personal history (the squad deck is shared
  * and unfiltered). Squad likes themselves live on the squad doc.
  */
-export async function recordSquadSwipeActivity(
+async function recordSquadSwipeActivity(
   venueId: string,
   direction: SwipeDirection
 ): Promise<void> {
@@ -213,6 +214,26 @@ export async function recordSquadSwipeActivity(
   );
 }
 
+/** Everything a squad swipe writes, from the deck or from a venue opened in chat. */
+export async function recordSquadDeckSwipe(
+  squadId: string,
+  venueId: string,
+  userId: string,
+  direction: SwipeDirection
+): Promise<void> {
+  // Venue analytics still count squad activity; personal history doesn't.
+  const writes: Promise<unknown>[] = [recordSquadSwipeActivity(venueId, direction)];
+  // The squad listener raises the match modal for everyone.
+  if (direction === 'right') writes.push(recordSquadSwipe(squadId, venueId, userId));
+  // Separate, never awaited before or batched with the writes above.
+  addSquadSeen(userId, squadId, venueId);
+  await Promise.all(writes);
+}
+
+// Counted once per venue per session, or reopening the same card would inflate
+// the owner's "Profile Expansions" KPI into meaninglessness.
+const countedClickThroughs = new Set<string>();
+
 /**
  * Records a profile expansion — the venue details sheet being opened. Feeds the
  * B2B dashboard's "Profile Expansions" KPI.
@@ -227,7 +248,8 @@ export async function recordSquadSwipeActivity(
  * trigger instead, and is excluded from the client-writable rule entirely.
  */
 export async function recordVenueClickThrough(venueId: string): Promise<void> {
-  if (skipAnalytics(venueId)) return;
+  if (skipAnalytics(venueId) || countedClickThroughs.has(venueId)) return;
+  countedClickThroughs.add(venueId);
   const now = new Date();
   const localMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   try {
